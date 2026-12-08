@@ -100,7 +100,7 @@ func (rc RunnerController) DeleteRunner(ctx *gin.Context) {
 	client := utils.GetGitClientFromContext(ctx)
 	if client == nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{
-			"error":    apperr.ErrNoGitlabCredentials,
+			"error":    apperr.ErrNoGitlabCredentials.Error(),
 			"response": "",
 		})
 		return
@@ -116,7 +116,7 @@ func (rc RunnerController) DeleteRunner(ctx *gin.Context) {
 	runnerID, err := strconv.ParseInt(runnerIDStr, 10, 64)
 	if err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{
-			"error":    ErrNoID,
+			"error":    ErrNoID.Error(),
 			"response": "",
 		})
 		return
@@ -156,7 +156,7 @@ func (rc RunnerController) AddRunnerForUser(ctx *gin.Context) {
 	runnerID, err := strconv.ParseInt(runnerIDstr, 10, 64)
 	if err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{
-			"error":    ErrInvalidID,
+			"error":    ErrInvalidID.Error(),
 			"response": "",
 		})
 		return
@@ -198,7 +198,7 @@ func (rc RunnerController) UpdateRunner(ctx *gin.Context) {
 	client := utils.GetGitClientFromContext(ctx)
 	if client == nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{
-			"error":    apperr.ErrNoGitlabCredentials,
+			"error":    apperr.ErrNoGitlabCredentials.Error(),
 			"response": "",
 		})
 		return

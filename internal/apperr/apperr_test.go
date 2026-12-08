@@ -2,6 +2,7 @@ package apperr_test
 
 import (
 	"database/sql"
+	"errors"
 	"testing"
 
 	"github.com/florin-rada/grm-back/internal/apperr"
@@ -21,4 +22,18 @@ func TestWrap_IsMatchesSentinel(t *testing.T) {
 func TestValidation(t *testing.T) {
 	err := apperr.Validation("bad page")
 	require.ErrorIs(t, err, apperr.ErrValidation)
+}
+
+func TestIs_DifferentCodesDoNotMatch(t *testing.T) {
+	require.False(t, errors.Is(apperr.ErrNotFound, apperr.ErrForbidden))
+	var nilErr *apperr.Error
+	require.False(t, errors.Is(apperr.ErrNotFound, nilErr))
+}
+
+func TestValidation_StatusAndCode(t *testing.T) {
+	var ae *apperr.Error
+	require.ErrorAs(t, apperr.Validation("x"), &ae)
+	require.Equal(t, 422, ae.Status)
+	require.Equal(t, "validation_failed", ae.Code)
+	require.Equal(t, "x", ae.Message)
 }

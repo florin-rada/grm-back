@@ -35,7 +35,7 @@ func (jc JobsController) ListRunnerJobs(ctx *gin.Context) {
 	client := utils.GetGitClientFromContext(ctx)
 	if client == nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{
-			"error":    apperr.ErrNoGitlabCredentials,
+			"error":    apperr.ErrNoGitlabCredentials.Error(),
 			"response": "",
 		})
 		return
@@ -51,7 +51,7 @@ func (jc JobsController) ListRunnerJobs(ctx *gin.Context) {
 	runnerID, err := strconv.ParseInt(runnerIDStr, 10, 64)
 	if err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{
-			"error":    ErrNoID,
+			"error":    ErrNoID.Error(),
 			"response": "",
 		})
 		return
@@ -149,7 +149,7 @@ func (jc JobsController) GetLatestJobsForRunner(ctx *gin.Context) {
 	client := utils.GetGitClientFromContext(ctx)
 	if client == nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{
-			"error":    apperr.ErrNoGitlabCredentials,
+			"error":    apperr.ErrNoGitlabCredentials.Error(),
 			"response": "",
 		})
 		return
@@ -165,7 +165,7 @@ func (jc JobsController) GetLatestJobsForRunner(ctx *gin.Context) {
 	runnerID, err := strconv.ParseInt(runnerIDStr, 10, 64)
 	if err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{
-			"error":    ErrNoID,
+			"error":    ErrNoID.Error(),
 			"response": "",
 		})
 		return
@@ -176,7 +176,7 @@ func (jc JobsController) GetLatestJobsForRunner(ctx *gin.Context) {
 		numJobs, err = strconv.ParseInt(numJobsStr, 10, 64)
 		if err != nil {
 			ctx.JSON(http.StatusBadRequest, gin.H{
-				"error":    ErrInvalidNumJobs,
+				"error":    ErrInvalidNumJobs.Error(),
 				"response": "",
 			})
 			return
