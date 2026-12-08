@@ -1,4 +1,4 @@
-package offers
+package offer
 
 import "github.com/florin-rada/grm-back/internal/apperr"
 

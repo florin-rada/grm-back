@@ -1,12 +1,77 @@
+// Package team holds the team, membership and runner assignment models.
 package team
 
 import (
-	"github.com/florin-rada/grm-back/internal/models/user"
-	"gorm.io/gorm"
+	"time"
+
+	"github.com/florin-rada/grm-back/internal/apperr"
 )
 
-type Team struct {
-	gorm.Model
-	Name  string      `json:"name" gorm:"uniqueIndex:unique_team_name"`
-	Users []user.User `json:"users" gorm:"many2many:team_users;"`
+// Role is a member's role in a team.
+type Role string
+
+const (
+	RoleMember Role = "member"
+	RoleAdmin  Role = "admin"
+	RoleOwner  Role = "owner"
+)
+
+func (r Role) rank() int {
+	switch r {
+	case RoleMember:
+		return 1
+	case RoleAdmin:
+		return 2
+	case RoleOwner:
+		return 3
+	}
+	return 0
 }
+
+// AtLeast reports whether r is at least as privileged as min.
+func (r Role) AtLeast(min Role) bool {
+	return r.rank() > 0 && r.rank() >= min.rank()
+}
+
+// ParseRole converts s to a Role or returns a validation error.
+func ParseRole(s string) (Role, error) {
+	switch r := Role(s); r {
+	case RoleMember, RoleAdmin, RoleOwner:
+		return r, nil
+	}
+	return "", apperr.Validation("unknown role: " + s)
+}
+
+// Team is a row of the teams table.
+type Team struct {
+	ID          uint64 `gorm:"primaryKey"`
+	Name        string
+	Description string
+	OwnerID     uint64
+	IsPersonal  bool
+	CreatedAt   time.Time `gorm:"precision:3"`
+	UpdatedAt   time.Time `gorm:"precision:3"`
+}
+
+func (Team) TableName() string { return "teams" }
+
+// Member is a row of the team_members table.
+type Member struct {
+	TeamID    uint64 `gorm:"primaryKey;autoIncrement:false"`
+	UserID    uint64 `gorm:"primaryKey;autoIncrement:false"`
+	Role      Role
+	CreatedAt time.Time `gorm:"precision:3"`
+}
+
+func (Member) TableName() string { return "team_members" }
+
+// RunnerAssignment is a row of the team_runners table.
+type RunnerAssignment struct {
+	TeamID     uint64 `gorm:"primaryKey;autoIncrement:false"`
+	RunnerID   uint64 `gorm:"primaryKey;autoIncrement:false"`
+	IsShared   bool
+	AssignedBy uint64
+	AssignedAt time.Time `gorm:"precision:3"`
+}
+
+func (RunnerAssignment) TableName() string { return "team_runners" }
