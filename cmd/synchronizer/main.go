@@ -12,11 +12,13 @@ import (
 
 	"github.com/florin-rada/grm-back/database"
 	"github.com/florin-rada/grm-back/models/gitlab"
-	"github.com/florin-rada/grm-back/models/jobs"
 	"github.com/florin-rada/grm-back/models/keycloak"
 	"github.com/florin-rada/grm-back/models/queue"
 	"github.com/florin-rada/grm-back/models/runners"
+	"github.com/florin-rada/grm-back/models/synchronized"
 	users_model "github.com/florin-rada/grm-back/models/user"
+	jobs_service "github.com/florin-rada/grm-back/services/jobs_service"
+	runners_service "github.com/florin-rada/grm-back/services/runners_service"
 
 	gl "gitlab.com/gitlab-org/api/client-go/v2"
 	"gorm.io/gorm"
@@ -33,7 +35,7 @@ var userData map[string]UserData
 var updateUserDataChannel chan string
 var syncTycker *time.Ticker
 
-func loadData(rr *runners.RunnerRepository) error {
+func loadData(rr *runners_service.RunnerRepository) error {
 	users, err := keycloak.GetUsers()
 	if err != nil {
 		return err
@@ -49,7 +51,7 @@ func loadData(rr *runners.RunnerRepository) error {
 	return nil
 }
 
-func getUserData(rr *runners.RunnerRepository, id string) (UserData, error) {
+func getUserData(rr *runners_service.RunnerRepository, id string) (UserData, error) {
 	ud := UserData{}
 	ugd, err := users_model.GetUserGitDetails(id)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -74,7 +76,7 @@ func getUserData(rr *runners.RunnerRepository, id string) (UserData, error) {
 	return ud, nil
 }
 
-func updateUserData(rr *runners.RunnerRepository) error {
+func updateUserData(rr *runners_service.RunnerRepository) error {
 	for {
 		select {
 		case userID := <-updateUserDataChannel:
@@ -101,9 +103,9 @@ func addUpdateStatusesToQueue(qm queue.QueueManager, gitClient *gl.Client, rs *r
 	})
 }
 
-func addUpdateRunnerJobsToQueue(qm queue.QueueManager, userID string, jm *jobs.JobsModel, runnerID int64) {
+func addUpdateRunnerJobsToQueue(qm queue.QueueManager, gitClient *gl.Client, userID string, js *jobs_service.JobsService, runnerID int64) {
 	qm.AddToQueue(func(...interface{}) {
-		jm.SyncRunnerJobs(userID, runnerID)
+		js.SyncRunnerJobs(gitClient, userID, runnerID)
 	})
 }
 
@@ -121,7 +123,7 @@ func main() {
 		defer pprof.StopCPUProfile()
 	}
 	qm := queue.NewQueueManager(runtime.NumCPU()*1000, runtime.NumCPU()*100)
-	rr := runners.NewRunnerRepository(database.PublicDB)
+	rr := runners_service.NewRunnerRepository(database.PublicDB)
 	err := loadData(rr)
 	if err != nil {
 		panic(err.Error())
@@ -140,13 +142,14 @@ func main() {
 			if err != nil {
 				continue
 			}
-			rr := runners.NewRunnerRepository(database.PublicDB)
-			jm := jobs.NewJobsModel(database.PublicDB, gitClient)
+			rr := runners_service.NewRunnerRepository(database.PublicDB)
+			rs := runners_service.NewRunnersService(rr)
+			js := jobs_service.NewJobsService(jobs_service.NewJobsRepository(database.PublicDB), synchronized.NewSynchronizedRepository(database.PublicDB))
 			for _, r := range ud.RunnersToSync {
 				// first, update the runner statuses
-				addUpdateStatusesToQueue(qm, gitClient, rr, r.ID)
+				addUpdateStatusesToQueue(qm, gitClient, rs, r.ID)
 				// second, we update the jobs
-				addUpdateRunnerJobsToQueue(qm, userID, jm, r.ID)
+				addUpdateRunnerJobsToQueue(qm, gitClient, userID, js, r.ID)
 			}
 		}
 	}

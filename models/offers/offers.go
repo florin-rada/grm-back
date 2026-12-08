@@ -170,34 +170,6 @@ func (o *OfferRepository) GetDefaultOffer() (Offer, error) {
 	return offer, nil
 }
 
-/* // AddOffer adds a new offer to the database
-func (r *OfferRepository) AddOffer(offer Offer) error {
-	// Validate the offer fields
-	if offer.Name == "" {
-		return errors.New("Offer name cannot be empty")
-	}
-	if offer.MaxRunners < 0 {
-		return errors.New("MaxRunners cannot be negative")
-	}
-	if offer.BasePrice < 0 {
-		return errors.New("BasePrice cannot be negative")
-	}
-	if offer.Currency == "" {
-		return errors.New("Currency cannot be empty")
-	}
-	if offer.MaxSyncRate.IsZero() {
-		return errors.New("MaxSyncRate cannot be zero")
-	}
-
-	// Add the offer to the database
-	result := r.db.Create(&offer)
-	if result.Error != nil {
-		return result.Error
-	}
-
-	return nil
-} */
-
 /* func AddOffer(offer Offer) error {
 	// Validate the offer fields
 	if offer.Name == "" {
