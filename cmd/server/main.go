@@ -4,16 +4,15 @@ import (
 	"os"
 	"time"
 
-	"github.com/florin-rada/grm-back/config"
-	"github.com/florin-rada/grm-back/controllers/auth"
-	"github.com/florin-rada/grm-back/controllers/jobs"
-	"github.com/florin-rada/grm-back/controllers/login"
-	"github.com/florin-rada/grm-back/controllers/mock_data"
-	"github.com/florin-rada/grm-back/controllers/runners"
-	"github.com/florin-rada/grm-back/controllers/tracking"
-	"github.com/florin-rada/grm-back/controllers/users"
-	"github.com/florin-rada/grm-back/database"
-	um "github.com/florin-rada/grm-back/models/user"
+	"github.com/florin-rada/grm-back/internal/config"
+	"github.com/florin-rada/grm-back/internal/controllers/auth"
+	"github.com/florin-rada/grm-back/internal/controllers/jobs"
+	"github.com/florin-rada/grm-back/internal/controllers/login"
+	"github.com/florin-rada/grm-back/internal/controllers/runners"
+	"github.com/florin-rada/grm-back/internal/controllers/tracking"
+	"github.com/florin-rada/grm-back/internal/controllers/users"
+	"github.com/florin-rada/grm-back/internal/database"
+	um "github.com/florin-rada/grm-back/internal/models/user"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-contrib/sessions"
@@ -193,7 +192,6 @@ func main() {
 		// })
 	}
 
-	r.GET("/mock_data", mock_data.ReturnMockData)
 	r.StaticFile("/", "../../front/build/index.html")
 	r.Static("/static", "../../front/build/static")
 
