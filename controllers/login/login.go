@@ -21,13 +21,21 @@ type AccessToken struct {
 	AccessToken string `header:"Private-Token"`
 }
 
+// Temporary seams over the Keycloak calls so the middleware can be tested
+// without a live Keycloak. Phase 03 deletes this file.
+var (
+	validateToken = keycloak.ValidateToken
+	refreshToken  = keycloak.RefreshToken
+	getUserInfo   = keycloak.GetUserInfo
+)
+
 // This checks the token received from the app
 func CheckLoginMidleware() gin.HandlerFunc {
 	return func(next *gin.Context) {
 		sess := sessions.Default(next)
 		accessTokenI := sess.Get("access_token")
 		if accessTokenI == nil {
-			next.JSON(http.StatusUnauthorized, gin.H{
+			next.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 				"error": "No token available",
 			})
 			return
@@ -42,23 +50,23 @@ func CheckLoginMidleware() gin.HandlerFunc {
 			next.Abort()
 			return
 		} */
-		err := keycloak.ValidateToken(accessToken)
+		err := validateToken(accessToken)
 		if err != nil && !errors.Is(err, keycloak.ErrExpiredToken) {
-			next.JSON(http.StatusUnauthorized, gin.H{
+			next.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 				"error": err.Error(),
 			})
 			return
 		} else if errors.Is(err, keycloak.ErrExpiredToken) {
 			refreshTokenI := sess.Get("refresh_token")
 			if refreshTokenI == nil {
-				next.JSON(http.StatusUnauthorized, gin.H{
+				next.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 					"error": "No token available",
 				})
 				return
 			}
-			jwt, err := keycloak.RefreshToken(refreshTokenI.(string))
+			jwt, err := refreshToken(refreshTokenI.(string))
 			if err != nil {
-				next.JSON(http.StatusUnauthorized, gin.H{
+				next.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 					"error": err.Error(),
 				})
 				return
@@ -68,9 +76,9 @@ func CheckLoginMidleware() gin.HandlerFunc {
 			sess.Set("refresh_token", jwt.RefreshToken)
 			sess.Save()
 		}
-		ui, err := keycloak.GetUserInfo(accessToken)
+		ui, err := getUserInfo(accessToken)
 		if err != nil {
-			next.JSON(http.StatusUnauthorized, gin.H{
+			next.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 				"error": err.Error(),
 			})
 			return
