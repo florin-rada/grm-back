@@ -67,7 +67,8 @@ func (s summaryRow) summary() TeamSummary {
 func (r *Repository) ListForUser(ctx context.Context, userID uint64, limit, offset int) ([]TeamSummary, int64, error) {
 	var total int64
 	base := r.db.WithContext(ctx).Table("teams t").
-		Joins("JOIN team_members tm ON tm.team_id = t.id AND tm.user_id = ?", userID)
+		Joins("JOIN team_members tm ON tm.team_id = t.id AND tm.user_id = ?", userID).
+		Session(&gorm.Session{}) // safe to reuse for Count and Scan
 	if err := base.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
@@ -156,9 +157,21 @@ func (r *Repository) Delete(ctx context.Context, actorID, teamID uint64) error {
 		if t.IsPersonal {
 			return conflict("a personal team cannot be deleted")
 		}
+		// The team row is locked, and every writer of this team's assignments
+		// locks it first, so this list is stable.
 		var runnerIDs []uint64
-		if err := tx.Table("team_runners").Where("team_id = ?", teamID).Pluck("runner_id", &runnerIDs).Error; err != nil {
+		if err := tx.Table("team_runners").Where("team_id = ?", teamID).Order("runner_id").Pluck("runner_id", &runnerIDs).Error; err != nil {
 			return err
+		}
+		// Lock order (all of phase 04): team rows, then runner rows by
+		// ascending id. Assigning a runner elsewhere locks the runner row too,
+		// so it cannot slip in between the orphan check and the delete.
+		if len(runnerIDs) > 0 {
+			var locked []uint64
+			if err := tx.Table("runners").Where("id IN ?", runnerIDs).Order("id").
+				Clauses(clause.Locking{Strength: "UPDATE"}).Pluck("id", &locked).Error; err != nil {
+				return err
+			}
 		}
 		if err := tx.Delete(&team.Team{}, teamID).Error; err != nil { // cascades members and assignments
 			return err
@@ -166,7 +179,26 @@ func (r *Repository) Delete(ctx context.Context, actorID, teamID uint64) error {
 		if len(runnerIDs) == 0 {
 			return nil
 		}
-		return tx.Exec(`DELETE FROM runners WHERE id IN ? AND NOT EXISTS
-			(SELECT 1 FROM team_runners tr WHERE tr.runner_id = runners.id)`, runnerIDs).Error
+		// Locking read: sees the latest committed assignments, not the
+		// transaction's snapshot.
+		var stillAssigned []uint64
+		if err := tx.Table("team_runners").Where("runner_id IN ?", runnerIDs).
+			Clauses(clause.Locking{Strength: "SHARE"}).Distinct().Pluck("runner_id", &stillAssigned).Error; err != nil {
+			return err
+		}
+		keep := make(map[uint64]bool, len(stillAssigned))
+		for _, id := range stillAssigned {
+			keep[id] = true
+		}
+		var orphans []uint64
+		for _, id := range runnerIDs {
+			if !keep[id] {
+				orphans = append(orphans, id)
+			}
+		}
+		if len(orphans) == 0 {
+			return nil
+		}
+		return tx.Exec("DELETE FROM runners WHERE id IN ?", orphans).Error
 	})
 }
