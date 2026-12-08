@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html>
+<body>
+<p>GRM found {{.Count}} new issue(s) on your runners:</p>
+<ul>
+{{range .Items}}<li><strong>[{{.Severity}}]</strong> <a href="{{.URL}}">{{.RunnerDescription}}</a> ({{.InsightType}})<br>
+{{.Description}}<br>
+<small>Detected {{.DetectedAt.UTC.Format "2006-01-02 15:04 UTC"}}</small></li>
+{{end}}</ul>
+</body>
+</html>

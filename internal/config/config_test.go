@@ -406,3 +406,69 @@ func TestLoadFrom_InsightsOverridesAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadFrom_SMTPDefaultsAndLogMailerWhenNoHost(t *testing.T) {
+	cfg, err := LoadFrom(validEnv())
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	s := cfg.SMTP
+	if s.Host != "" || s.Port != 587 || s.TLS != "starttls" || s.Timeout != 10*time.Second {
+		t.Errorf("SMTP defaults = %+v", s)
+	}
+	if cfg.App.BaseURL != "http://localhost:5173" {
+		t.Errorf("App.BaseURL = %q", cfg.App.BaseURL)
+	}
+}
+
+func TestLoadFrom_SMTPValidation(t *testing.T) {
+	ok := func(e map[string]string) map[string]string {
+		e["SMTP_HOST"] = "smtp.example.com"
+		e["SMTP_FROM"] = "GRM <grm@example.com>"
+		return e
+	}
+	if _, err := LoadFrom(ok(validEnv())); err != nil {
+		t.Fatalf("valid SMTP rejected: %v", err)
+	}
+	cases := []struct {
+		name, key, val, want string
+	}{
+		{"missing from", "SMTP_FROM", "", "SMTP_FROM"},
+		{"bad from", "SMTP_FROM", "not an address", "SMTP_FROM"},
+		{"port zero", "SMTP_PORT", "0", "SMTP_PORT"},
+		{"port too big", "SMTP_PORT", "70000", "SMTP_PORT"},
+		{"bad tls", "SMTP_TLS", "ssl", "SMTP_TLS"},
+		{"zero timeout", "SMTP_TIMEOUT", "0s", "SMTP_TIMEOUT"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := ok(validEnv())
+			e[c.key] = c.val
+			_, err := LoadFrom(e)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("err = %v, want mention of %s", err, c.want)
+			}
+		})
+	}
+	// Without a host nothing else is checked.
+	e := validEnv()
+	e["SMTP_TLS"] = "bogus"
+	if _, err := LoadFrom(e); err != nil {
+		t.Errorf("SMTP settings must not be validated when SMTP_HOST is empty: %v", err)
+	}
+}
+
+func TestSMTPPasswordNeverPrinted(t *testing.T) {
+	e := validEnv()
+	e["SMTP_HOST"] = "smtp.example.com"
+	e["SMTP_FROM"] = "grm@example.com"
+	e["SMTP_PASSWORD"] = "smtp-pw-leak-check"
+	cfg, err := LoadFrom(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := fmt.Sprint(cfg) + fmt.Sprintf("%v %+v %#v", cfg.SMTP, cfg.SMTP, cfg.SMTP) + fmt.Sprint(slog.Any("c", cfg))
+	if strings.Contains(out, "smtp-pw-leak-check") {
+		t.Errorf("SMTP password leaked: %s", out)
+	}
+}

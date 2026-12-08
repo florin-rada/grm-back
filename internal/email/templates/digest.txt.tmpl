@@ -1,0 +1,7 @@
+GRM found {{.Count}} new issue(s) on your runners:
+{{range .Items}}
+* [{{.Severity}}] {{.RunnerDescription}} ({{.InsightType}})
+  {{.Description}}
+  Detected: {{.DetectedAt.UTC.Format "2006-01-02 15:04 UTC"}}
+  {{.URL}}
+{{end}}

@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/mail"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,7 +33,37 @@ type Config struct {
 	Sync      Sync     `envPrefix:"SYNC_"`
 	Cost      Cost     `envPrefix:"COST_"`
 	Insights  Insights `envPrefix:"INSIGHTS_"`
+	SMTP      SMTP     `envPrefix:"SMTP_"`
+	App       App      `envPrefix:"APP_"`
 }
+
+// App holds settings about the application's public face.
+type App struct {
+	// BaseURL is the frontend origin used for links in emails.
+	BaseURL string `env:"BASE_URL" envDefault:"http://localhost:5173"`
+}
+
+// SMTP configures email delivery (see docs/adr/0012-email-delivery-via-smtp.md).
+// An empty Host selects the log mailer and disables the other checks.
+type SMTP struct {
+	Host     string        `env:"HOST"`
+	Port     int           `env:"PORT" envDefault:"587"`
+	Username string        `env:"USERNAME"`
+	Password string        `env:"PASSWORD" secret:"true"`
+	From     string        `env:"FROM"`
+	TLS      string        `env:"TLS" envDefault:"starttls"` // starttls | tls | none
+	Timeout  time.Duration `env:"TIMEOUT" envDefault:"10s"`
+}
+
+// String and GoString redact the password so printing an SMTP value with any
+// fmt verb cannot leak it.
+func (s SMTP) String() string {
+	return fmt.Sprintf("{Host:%s Port:%d Username:%s Password:[redacted] From:%s TLS:%s Timeout:%s}",
+		s.Host, s.Port, s.Username, s.From, s.TLS, s.Timeout)
+}
+
+// GoString implements fmt.GoStringer.
+func (s SMTP) GoString() string { return s.String() }
 
 // Insights configures runner insight detection (see docs/adr/0011-insights-and-alerts.md).
 type Insights struct {
@@ -271,6 +303,21 @@ func (c *Config) Validate() error {
 	for _, ic := range insightChecks {
 		if !ic.ok {
 			errs = append(errs, fmt.Errorf("%s must be greater than 0", ic.name))
+		}
+	}
+
+	if c.SMTP.Host != "" {
+		if _, err := mail.ParseAddress(c.SMTP.From); err != nil {
+			errs = append(errs, errors.New("SMTP_FROM must be a valid email address when SMTP_HOST is set"))
+		}
+		if c.SMTP.Port < 1 || c.SMTP.Port > 65535 {
+			errs = append(errs, fmt.Errorf("SMTP_PORT must be between 1 and 65535, got %d", c.SMTP.Port))
+		}
+		if !slices.Contains([]string{"starttls", "tls", "none"}, c.SMTP.TLS) {
+			errs = append(errs, fmt.Errorf("SMTP_TLS must be one of starttls, tls, none, got %q", c.SMTP.TLS))
+		}
+		if c.SMTP.Timeout <= 0 {
+			errs = append(errs, errors.New("SMTP_TIMEOUT must be greater than 0"))
 		}
 	}
 
