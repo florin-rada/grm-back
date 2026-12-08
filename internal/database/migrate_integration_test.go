@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/florin-rada/grm-back/internal/database"
+	"github.com/florin-rada/grm-back/internal/models/costmodel"
 	"github.com/florin-rada/grm-back/internal/testutil"
 	"github.com/florin-rada/grm-back/migrations"
 )
@@ -47,7 +48,7 @@ func TestVersion_ReportsApplied(t *testing.T) {
 	version, dirty, applied, err := database.Version(ctx, db.PublicSQL)
 	require.NoError(t, err)
 	require.True(t, applied)
-	require.EqualValues(t, 1, version)
+	require.EqualValues(t, database.ExpectedPublicVersion, version)
 	require.False(t, dirty)
 
 	_, _, applied, err = database.Version(ctx, testutil.NewEmptyDB(t))
@@ -60,4 +61,26 @@ func TestOffers_SecondDefaultRejected(t *testing.T) {
 	_, err := db.PublicSQL.Exec("INSERT INTO offers (name, max_runners, currency, is_default_offer) VALUES ('second', 1, 'EUR', TRUE)")
 	require.Error(t, err)
 	require.ErrorContains(t, err, "Duplicate entry")
+}
+
+func TestCostModelsMigration_UniqueScope(t *testing.T) {
+	db := testutil.NewDB(t).Public
+	owner := testutil.User(t, db)
+	tm := testutil.Team(t, db, owner)
+
+	perTag := func(m *costmodel.CostModel) {
+		tag := "docker"
+		m.Type, m.TeamID, m.Tag, m.CreatedBy = costmodel.TypePerTag, &tm.ID, &tag, owner.ID
+	}
+	first := testutil.CostModel(t, db, perTag)
+	require.Equal(t, first.ComputeScopeKey(), first.ScopeKey)
+
+	dup := costmodel.CostModel{Rate: first.Rate, Currency: first.Currency}
+	perTag(&dup)
+	require.ErrorContains(t, db.Create(&dup).Error, "Duplicate entry")
+
+	// Only one global model is allowed in total, whatever its currency.
+	testutil.CostModel(t, db, func(m *costmodel.CostModel) { m.CreatedBy = owner.ID })
+	g := costmodel.CostModel{Type: costmodel.TypeGlobal, Rate: first.Rate, Currency: "EUR", CreatedBy: owner.ID}
+	require.ErrorContains(t, db.Create(&g).Error, "Duplicate entry")
 }

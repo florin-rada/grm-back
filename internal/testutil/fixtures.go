@@ -8,9 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"github.com/florin-rada/grm-back/internal/models/costmodel"
 	"github.com/florin-rada/grm-back/internal/models/job"
 	"github.com/florin-rada/grm-back/internal/models/pipeline"
 	"github.com/florin-rada/grm-back/internal/models/project"
@@ -158,4 +160,21 @@ func Job(t *testing.T, db *gorm.DB, r runner.Runner, mut ...func(*job.Job)) job.
 	require.NoError(t, db.Create(&j).Error)
 	require.NoError(t, db.First(&j, j.ID).Error)
 	return j
+}
+
+// CostModel inserts a cost model. The default is a valid global model with rate
+// 1 USD created by a fresh user; mut can change it (set Type/TeamID/... for
+// other shapes, and CreatedBy to use an existing user).
+func CostModel(t *testing.T, db *gorm.DB, mut ...func(*costmodel.CostModel)) costmodel.CostModel {
+	t.Helper()
+	m := costmodel.CostModel{Type: costmodel.TypeGlobal, Rate: decimal.NewFromInt(1), Currency: "USD"}
+	for _, f := range mut {
+		f(&m)
+	}
+	if m.CreatedBy == 0 {
+		m.CreatedBy = User(t, db).ID
+	}
+	require.NoError(t, db.Create(&m).Error)
+	require.NoError(t, db.First(&m, m.ID).Error)
+	return m
 }

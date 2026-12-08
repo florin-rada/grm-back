@@ -309,3 +309,47 @@ func TestLoadFrom_SyncOverridesAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadFrom_CostDefaults(t *testing.T) {
+	cfg, err := LoadFrom(validEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Cost.AnomalyThresholdPct != 50 || cfg.Cost.AnomalyMinBaseline != "1.00" || cfg.Cost.AnomalyBaselineDays != 7 {
+		t.Errorf("Cost = %+v", cfg.Cost)
+	}
+	if got := cfg.Cost.MinBaseline().String(); got != "1" {
+		t.Errorf("MinBaseline = %s, want 1", got)
+	}
+}
+
+func TestLoadFrom_CostOverridesAndValidation(t *testing.T) {
+	env := validEnv()
+	env["COST_ANOMALY_THRESHOLD_PCT"] = "25.5"
+	env["COST_ANOMALY_MIN_BASELINE"] = "0"
+	env["COST_ANOMALY_BASELINE_DAYS"] = "14"
+	cfg, err := LoadFrom(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Cost.AnomalyThresholdPct != 25.5 || cfg.Cost.AnomalyBaselineDays != 14 || !cfg.Cost.MinBaseline().IsZero() {
+		t.Errorf("overrides not applied: %+v", cfg.Cost)
+	}
+
+	for name, bad := range map[string]string{
+		"COST_ANOMALY_THRESHOLD_PCT": "0",
+		"COST_ANOMALY_MIN_BASELINE":  "-1",
+		"COST_ANOMALY_BASELINE_DAYS": "0",
+	} {
+		env := validEnv()
+		env[name] = bad
+		if _, err := LoadFrom(env); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s=%s: error = %v, want one naming %s", name, bad, err, name)
+		}
+	}
+	env = validEnv()
+	env["COST_ANOMALY_MIN_BASELINE"] = "abc"
+	if _, err := LoadFrom(env); err == nil || !strings.Contains(err.Error(), "COST_ANOMALY_MIN_BASELINE") {
+		t.Errorf("non-decimal baseline: error = %v", err)
+	}
+}

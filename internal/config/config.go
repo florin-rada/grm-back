@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/caarlos0/env/v11"
+	"github.com/shopspring/decimal"
 )
 
 // Config is the complete application configuration. Every field is read from
@@ -27,7 +28,22 @@ type Config struct {
 	Keycloak  Keycloak `envPrefix:"KEYCLOAK_"`
 	GitLab    GitLab   `envPrefix:"GITLAB_"`
 	Sync      Sync     `envPrefix:"SYNC_"`
+	Cost      Cost     `envPrefix:"COST_"`
 }
+
+// Cost configures cost anomaly detection (see docs/adr/0010-cost-model-and-calculation.md).
+type Cost struct {
+	AnomalyThresholdPct float64 `env:"ANOMALY_THRESHOLD_PCT" envDefault:"50"`
+	// AnomalyMinBaseline is a decimal string; Validate parses it. Read it
+	// through MinBaseline.
+	AnomalyMinBaseline  string `env:"ANOMALY_MIN_BASELINE" envDefault:"1.00"`
+	AnomalyBaselineDays int    `env:"ANOMALY_BASELINE_DAYS" envDefault:"7"`
+
+	minBaseline decimal.Decimal
+}
+
+// MinBaseline returns AnomalyMinBaseline parsed by Validate.
+func (c Cost) MinBaseline() decimal.Decimal { return c.minBaseline }
 
 // Sync configures the synchronizer (see docs/adr/0014-job-synchronization-strategy.md).
 type Sync struct {
@@ -209,6 +225,18 @@ func (c *Config) Validate() error {
 		if !sc.ok {
 			errs = append(errs, fmt.Errorf("%s must be greater than 0", sc.name))
 		}
+	}
+
+	if d, err := decimal.NewFromString(strings.TrimSpace(c.Cost.AnomalyMinBaseline)); err != nil || d.IsNegative() {
+		errs = append(errs, fmt.Errorf("COST_ANOMALY_MIN_BASELINE must be a decimal >= 0, got %q", c.Cost.AnomalyMinBaseline))
+	} else {
+		c.Cost.minBaseline = d
+	}
+	if c.Cost.AnomalyThresholdPct <= 0 {
+		errs = append(errs, errors.New("COST_ANOMALY_THRESHOLD_PCT must be greater than 0"))
+	}
+	if c.Cost.AnomalyBaselineDays <= 0 {
+		errs = append(errs, errors.New("COST_ANOMALY_BASELINE_DAYS must be greater than 0"))
 	}
 
 	return errors.Join(errs...)
