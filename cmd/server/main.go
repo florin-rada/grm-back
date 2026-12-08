@@ -17,9 +17,13 @@ import (
 	"github.com/florin-rada/grm-back/internal/auth/keycloak"
 	"github.com/florin-rada/grm-back/internal/config"
 	authctl "github.com/florin-rada/grm-back/internal/controllers/auth"
+	mectl "github.com/florin-rada/grm-back/internal/controllers/me"
 	trackingctl "github.com/florin-rada/grm-back/internal/controllers/tracking"
+	"github.com/florin-rada/grm-back/internal/crypto"
 	"github.com/florin-rada/grm-back/internal/database"
+	"github.com/florin-rada/grm-back/internal/gitlabx"
 	"github.com/florin-rada/grm-back/internal/httpapi"
+	"github.com/florin-rada/grm-back/internal/services/credentials"
 	trackingsvc "github.com/florin-rada/grm-back/internal/services/tracking"
 	"github.com/florin-rada/grm-back/internal/services/users"
 )
@@ -64,15 +68,34 @@ func run() error {
 	defer close(quit) // stops the expired-session cleanup goroutine
 	store := httpapi.NewSessionStore(privateDB, cfg.Session, quit)
 
+	sealer, err := crypto.NewSealer(cfg.Crypto.Key)
+	if err != nil {
+		return fmt.Errorf("crypto: %w", err)
+	}
 	usersSvc := users.NewService(users.NewRepository(publicDB))
+	credsRepo := credentials.NewRepository(privateDB, sealer)
+	oauthCfg := gitlabx.OAuthConfig(cfg.GitLab)
+	factory := gitlabx.NewClientFactory(credsRepo, oauthCfg, time.Now)
+
+	// kc stays a true nil interface when Keycloak is disabled; a typed nil
+	// pointer would pass the middleware's nil check.
+	var kc keycloak.Client
+	if cfg.Keycloak.Enabled {
+		kc = keycloak.NewGocloakClient(cfg.Keycloak)
+	}
+	mw := authctl.NewMiddleware(usersSvc, kc, cfg.Session, time.Now)
+
 	registrars := []httpapi.RouteRegistrar{
+		authctl.NewGitLabController(cfg.GitLab, oauthCfg, usersSvc, credsRepo, factory),
+		mectl.New(credsRepo, factory, cfg.GitLab.AllowedInstances),
 		trackingctl.New(trackingsvc.NewRepository(publicDB)),
 	}
-	registrars = append(registrars, authctl.KeycloakRegistrars(cfg.Keycloak, keycloak.NewGocloakClient(cfg.Keycloak), usersSvc)...)
+	registrars = append(registrars, authctl.KeycloakRegistrars(cfg.Keycloak, kc, usersSvc)...)
 
 	router := httpapi.NewRouter(httpapi.Deps{
 		Config:     cfg,
 		Sessions:   store,
+		Auth:       mw.RequireAuth(),
 		Registrars: registrars,
 	})
 	srv := &http.Server{Addr: cfg.HTTP.Addr, Handler: router, ReadHeaderTimeout: 10 * time.Second}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/florin-rada/grm-back/internal/config"
 	"github.com/florin-rada/grm-back/internal/controllers/auth"
+	"github.com/florin-rada/grm-back/internal/controllers/me"
 	"github.com/florin-rada/grm-back/internal/crypto"
 	"github.com/florin-rada/grm-back/internal/gitlabx"
 	"github.com/florin-rada/grm-back/internal/gitlabx/gitlabtest"
@@ -51,11 +52,14 @@ func newEnv(t *testing.T) *env {
 	creds := credentials.NewRepository(db.Private, sealer)
 	oauth := gitlabx.OAuthConfig(cfg)
 	factory := gitlabx.NewClientFactory(creds, oauth, nil)
-	ctrl := auth.NewGitLabController(cfg, oauth, users.NewService(users.NewRepository(db.Public)), creds, factory)
+	usersSvc := users.NewService(users.NewRepository(db.Public))
+	ctrl := auth.NewGitLabController(cfg, oauth, usersSvc, creds, factory)
+	mw := auth.NewMiddleware(usersSvc, nil, config.Session{RevalidateInterval: time.Minute}, nil)
 
 	store := cookie.NewStore([]byte("test-secret-test-secret-test-secret"))
 	store.Options(sessions.Options{Path: "/", MaxAge: int(time.Hour.Seconds()), HttpOnly: true})
-	h := httpapi.NewRouter(httpapi.Deps{Config: &config.Config{}, Sessions: store, Registrars: []httpapi.RouteRegistrar{ctrl}})
+	h := httpapi.NewRouter(httpapi.Deps{Config: &config.Config{}, Sessions: store, Auth: mw.RequireAuth(),
+		Registrars: []httpapi.RouteRegistrar{ctrl, me.New(creds, factory, cfg.AllowedInstances)}})
 	return &env{h: h, db: db, fake: fake}
 }
 
@@ -143,7 +147,10 @@ func TestGitLabCallback_CreatesUserAndSession(t *testing.T) {
 	var creds int64
 	require.NoError(t, e.db.Private.Table("gitlab_credentials").Where("user_id = ?", u.ID).Count(&creds).Error)
 	require.EqualValues(t, 1, creds)
-	// GET /api/v1/me is asserted once it exists (Task 6).
+
+	// The new session authenticates.
+	w2 := e.get("/api/v1/me", sessionCookie(w))
+	require.Equal(t, http.StatusOK, w2.Code)
 }
 
 func TestGitLabCallback_ReturningUser(t *testing.T) {
