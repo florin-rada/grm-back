@@ -450,6 +450,17 @@ func TestLoadFrom_SMTPValidation(t *testing.T) {
 			}
 		})
 	}
+	// Credentials are never sent in cleartext.
+	e0 := ok(validEnv())
+	e0["SMTP_TLS"], e0["SMTP_USERNAME"], e0["SMTP_PASSWORD"] = "none", "u", "p"
+	if _, err := LoadFrom(e0); err == nil || !strings.Contains(err.Error(), "cleartext") {
+		t.Errorf("TLS=none with credentials: err = %v, want a cleartext error", err)
+	}
+	e0["SMTP_USERNAME"], e0["SMTP_PASSWORD"] = "", ""
+	if _, err := LoadFrom(e0); err != nil {
+		t.Errorf("TLS=none without credentials rejected: %v", err)
+	}
+
 	// Without a host nothing else is checked.
 	e := validEnv()
 	e["SMTP_TLS"] = "bogus"

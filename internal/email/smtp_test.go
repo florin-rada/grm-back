@@ -96,6 +96,30 @@ func TestSMTPMailer_SendsToFakeServer(t *testing.T) {
 	}
 }
 
+// starttls is mandatory: a server that doesn't offer STARTTLS gets no
+// message (and no credentials), never a plaintext fallback.
+func TestSMTPMailer_StartTLSRequired(t *testing.T) {
+	port, data := fakeSMTP(t) // advertises no STARTTLS
+	m, err := NewSMTPMailer(config.SMTP{Host: "127.0.0.1", Port: port, From: "grm@example.com", TLS: "starttls",
+		Username: "u", Password: "pw", Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := RenderDigest("https://grm.example.com", items())
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg.To = []string{"alice@example.com"}
+	if err := m.Send(context.Background(), msg); err == nil {
+		t.Fatal("Send succeeded without STARTTLS")
+	}
+	select {
+	case got := <-data:
+		t.Fatalf("server received DATA without TLS:\n%s", got)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
 func TestSMTPMailer_NoRecipients(t *testing.T) {
 	m, err := NewSMTPMailer(config.SMTP{Host: "127.0.0.1", Port: 1, From: "grm@example.com", TLS: "none", Timeout: time.Second})
 	if err != nil {

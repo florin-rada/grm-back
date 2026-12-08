@@ -319,6 +319,9 @@ func (c *Config) Validate() error {
 		if c.SMTP.Timeout <= 0 {
 			errs = append(errs, errors.New("SMTP_TIMEOUT must be greater than 0"))
 		}
+		if c.SMTP.TLS == "none" && (c.SMTP.Username != "" || c.SMTP.Password != "") {
+			errs = append(errs, errors.New("SMTP_TLS=none would send SMTP credentials in cleartext: use starttls or tls"))
+		}
 	}
 
 	return errors.Join(errs...)
