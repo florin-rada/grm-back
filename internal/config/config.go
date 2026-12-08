@@ -3,6 +3,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -22,8 +23,33 @@ type Config struct {
 	PublicDB  DB       `envPrefix:"DB_"`
 	PrivateDB DB       `envPrefix:"TOKENS_DB_"`
 	Session   Session  `envPrefix:"SESSION_"`
+	Crypto    Crypto   `envPrefix:"CRYPTO_"`
 	Keycloak  Keycloak `envPrefix:"KEYCLOAK_"`
 	GitLab    GitLab   `envPrefix:"GITLAB_"`
+}
+
+// Crypto holds the key for sealing secrets at rest (see
+// docs/adr/0006-gitlab-api-credentials.md).
+type Crypto struct {
+	// Key is CRYPTO_KEY, base64 of 32 bytes. Decoded by parseBytes.
+	Key []byte `env:"KEY,required,notEmpty" secret:"true"`
+}
+
+// envOptions makes the env parser decode []byte fields from base64.
+var envOptions = env.Options{
+	FuncMap: map[reflect.Type]env.ParserFunc{
+		reflect.TypeOf([]byte(nil)): parseBytes,
+	},
+}
+
+// parseBytes base64-decodes a []byte field. Its error names the variable but
+// never the value, so a bad key cannot leak into logs.
+func parseBytes(v string) (any, error) {
+	b, err := base64.StdEncoding.DecodeString(v)
+	if err != nil {
+		return nil, errors.New("CRYPTO_KEY must be standard base64 encoded")
+	}
+	return b, nil
 }
 
 type HTTP struct {
@@ -76,20 +102,25 @@ type GitLab struct {
 	TokenURL          string `env:"TOKEN_URL"`
 	RedirectURL       string `env:"REDIRECT_URL,required,notEmpty"`
 	PostLoginRedirect string `env:"POST_LOGIN_REDIRECT" envDefault:"/"`
+	// AllowedInstances are the GitLab API base URLs the user may connect to.
+	// Defaults to [APIURL] in Validate when empty.
+	AllowedInstances []string `env:"ALLOWED_INSTANCES" envSeparator:","`
 }
 
 // Load reads the configuration from the process environment, validates it and
 // returns every problem at once.
 func Load() (*Config, error) {
 	cfg := new(Config)
-	return finish(cfg, env.Parse(cfg))
+	return finish(cfg, env.ParseWithOptions(cfg, envOptions))
 }
 
 // LoadFrom is Load with an explicit set of variables instead of the process
 // environment. It exists for tests.
 func LoadFrom(vars map[string]string) (*Config, error) {
 	cfg := new(Config)
-	return finish(cfg, env.ParseWithOptions(cfg, env.Options{Environment: vars}))
+	opts := envOptions
+	opts.Environment = vars
+	return finish(cfg, env.ParseWithOptions(cfg, opts))
 }
 
 // finish validates the parsed config even when parsing failed, so that the
@@ -110,6 +141,12 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("SESSION_SECRET must be at least 32 bytes"))
 	}
 
+	// A failed base64 decode leaves Key empty; that error is already reported
+	// by the parser, so only a decoded key of the wrong length is checked here.
+	if n := len(c.Crypto.Key); n != 0 && n != 32 {
+		errs = append(errs, fmt.Errorf("CRYPTO_KEY must decode to 32 bytes, got %d", n))
+	}
+
 	if c.Keycloak.Enabled {
 		required := []struct{ name, value string }{
 			{"KEYCLOAK_HOST", c.Keycloak.Host},
@@ -127,6 +164,10 @@ func (c *Config) Validate() error {
 	if u, err := url.Parse(c.GitLab.APIURL); err != nil || !u.IsAbs() {
 		errs = append(errs, fmt.Errorf("GITLAB_API_URL must be an absolute URL, got %q", c.GitLab.APIURL))
 	}
+	c.GitLab.AllowedInstances = trimNonEmpty(c.GitLab.AllowedInstances)
+	if len(c.GitLab.AllowedInstances) == 0 {
+		c.GitLab.AllowedInstances = []string{c.GitLab.APIURL}
+	}
 	base := strings.TrimSuffix(c.GitLab.APIURL, "/api/v4")
 	if c.GitLab.AuthURL == "" {
 		c.GitLab.AuthURL = base + "/oauth/authorize"
@@ -136,6 +177,18 @@ func (c *Config) Validate() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// trimNonEmpty returns the values with surrounding whitespace removed, dropping
+// entries that are empty after trimming.
+func trimNonEmpty(in []string) []string {
+	var out []string
+	for _, v := range in {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // LogValue renders the configuration for slog with every field tagged

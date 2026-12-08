@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +22,8 @@ func validEnv() map[string]string {
 		"TOKENS_DB_USER":            "tokens",
 		"TOKENS_DB_PASS":            "tokens-pass",
 		"TOKENS_DB_NAME":            "tokens",
-		"SESSION_SECRET":            "0123456789abcdef0123456789abcdef", // 32 chars
+		"SESSION_SECRET":            "0123456789abcdef0123456789abcdef",             // 32 chars
+		"CRYPTO_KEY":                "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", // base64 of 32 bytes
 		"KEYCLOAK_HOST":             "https://keycloak.internal",
 		"KEYCLOAK_CLIENT_ID":        "grm",
 		"KEYCLOAK_REALM":            "grm",
@@ -190,6 +192,63 @@ func TestLogValue_RedactsAllSecrets(t *testing.T) {
 		if strings.Contains(out, s) {
 			t.Errorf("secret %q leaked in output", s)
 		}
+	}
+}
+
+func TestLoadFrom_CryptoKeyMustBe32Bytes(t *testing.T) {
+	cases := []struct {
+		name    string
+		value   string
+		wantErr bool
+	}{
+		{"32 bytes", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", false},
+		{"16 bytes", "MDEyMzQ1Njc4OWFiY2RlZg==", true},
+		{"invalid base64", "not*base64!!", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := validEnv()
+			env["CRYPTO_KEY"] = tc.value
+			cfg, err := LoadFrom(env)
+			if !tc.wantErr {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if got := len(cfg.Crypto.Key); got != 32 {
+					t.Errorf("decoded key length = %d, want 32", got)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("expected error, got nil")
+			}
+			if !strings.Contains(err.Error(), "CRYPTO_KEY") {
+				t.Errorf("error %q does not mention CRYPTO_KEY", err)
+			}
+			if strings.Contains(err.Error(), tc.value) {
+				t.Errorf("error %q leaks the CRYPTO_KEY value", err)
+			}
+		})
+	}
+}
+
+func TestLoadFrom_AllowedInstancesDefaultsToAPIURL(t *testing.T) {
+	cfg, err := LoadFrom(validEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"https://gitlab.com/api/v4"}; !slices.Equal(cfg.GitLab.AllowedInstances, want) {
+		t.Errorf("AllowedInstances = %q, want %q", cfg.GitLab.AllowedInstances, want)
+	}
+
+	env := validEnv()
+	env["GITLAB_ALLOWED_INSTANCES"] = " https://a.example/api/v4 , https://b.example/api/v4 "
+	cfg, err = LoadFrom(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"https://a.example/api/v4", "https://b.example/api/v4"}; !slices.Equal(cfg.GitLab.AllowedInstances, want) {
+		t.Errorf("AllowedInstances = %q, want %q", cfg.GitLab.AllowedInstances, want)
 	}
 }
 
