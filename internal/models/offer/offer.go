@@ -15,7 +15,7 @@ type Offer struct {
 	MaxRunners     int
 	BasePrice      int
 	Currency       string
-	MaxSyncRate    uint
+	MaxSyncRate    uint `gorm:"default:60"` // zero on Create falls back to the schema default
 	Published      bool
 	IsDefaultOffer bool
 	CreatedAt      time.Time      `gorm:"precision:3"`

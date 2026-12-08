@@ -71,7 +71,7 @@ type RunnerAssignment struct {
 	RunnerID   uint64 `gorm:"primaryKey;autoIncrement:false"`
 	IsShared   bool
 	AssignedBy uint64
-	AssignedAt time.Time `gorm:"precision:3"`
+	AssignedAt time.Time `gorm:"autoCreateTime;precision:3"` // set on insert when zero (NOT NULL column)
 }
 
 func (RunnerAssignment) TableName() string { return "team_runners" }

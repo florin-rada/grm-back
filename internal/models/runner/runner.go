@@ -21,7 +21,7 @@ type Runner struct {
 	MaximumTimeout int64
 	ContactedAt    *time.Time `gorm:"precision:3"`
 	MaxConcurrent  int64
-	SyncActive     bool
+	SyncActive     bool // no gorm default tag on purpose: default:true would make false unsettable on Create; callers set it explicitly
 	SyncUserID     *uint64
 	RegisteredBy   uint64
 	LastJobID      *int64

@@ -19,7 +19,7 @@ type Event struct {
 	Action    EventType
 	Target    string
 	Referrer  string
-	Timestamp time.Time `gorm:"precision:3;autoCreateTime:false"`
+	Timestamp time.Time `gorm:"precision:3;autoCreateTime"` // filled with now on insert when zero
 }
 
 func (Event) TableName() string { return "tracking_events" }
