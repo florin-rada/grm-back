@@ -12,7 +12,7 @@ import (
 	"github.com/florin-rada/grm-back/internal/controllers/runners"
 	"github.com/florin-rada/grm-back/internal/controllers/tracking"
 	"github.com/florin-rada/grm-back/internal/controllers/users"
-	"github.com/florin-rada/grm-back/internal/database"
+	"github.com/florin-rada/grm-back/internal/legacydb"
 	um "github.com/florin-rada/grm-back/internal/models/user"
 
 	"github.com/gin-contrib/cors"
@@ -58,7 +58,7 @@ import (
 func main() {
 
 	r := gin.Default()
-	store := gormsessions.NewStore(database.PrivateDB, true, []byte(os.Getenv("SESSION_SECRET")))
+	store := gormsessions.NewStore(legacydb.PrivateDB, true, []byte(os.Getenv("SESSION_SECRET")))
 	store.Options(sessions.Options{
 		MaxAge:   60 * 60 * 24,
 		Secure:   false,
@@ -90,11 +90,11 @@ func main() {
 		slog.Error("invalid configuration", "error", err)
 		os.Exit(1)
 	}
-	// oc := offers.NewOfferController(database.PublicDB)
-	rc := runners.NewRunnerController(database.PublicDB)
-	jc := jobs.NewJobsController(database.PublicDB)
-	tc := tracking.NewTrackingController(database.PublicDB)
-	ac := auth.NewAuthController(database.PublicDB, &cfg.GitLab)
+	// oc := offers.NewOfferController(legacydb.PublicDB)
+	rc := runners.NewRunnerController(legacydb.PublicDB)
+	jc := jobs.NewJobsController(legacydb.PublicDB)
+	tc := tracking.NewTrackingController(legacydb.PublicDB)
+	ac := auth.NewAuthController(legacydb.PublicDB, &cfg.GitLab)
 	r.GET("/auth/gitlab", ac.RedirectToGitlabAuth)
 	r.GET("/auth/gitlab/callback", ac.GitlabAuthCallback)
 	r.POST("/login", login.ValidateLogin)
@@ -207,11 +207,11 @@ func main() {
 	r.StaticFile("/asset-manifest.json", "../../front/build/asset-manifest.json")
 	r.StaticFile("/manifest.json", "../../front/build/manifest.json")
 	//fmt.Printf("hello, world\n")
-	/* res := database.PublicDB.Raw("SHOW TABLES")
+	/* res := legacydb.PublicDB.Raw("SHOW TABLES")
 	if res.Error != nil {
 		panic(res.Error.Error())
 	}
-	res = database.PrivateDB.Raw("SHOW TABLES")
+	res = legacydb.PrivateDB.Raw("SHOW TABLES")
 	if res.Error != nil {
 		panic(res.Error.Error())
 	} */

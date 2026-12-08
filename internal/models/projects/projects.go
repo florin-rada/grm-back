@@ -3,7 +3,7 @@ package projects
 import (
 	"fmt"
 
-	"github.com/florin-rada/grm-back/internal/database"
+	"github.com/florin-rada/grm-back/internal/legacydb"
 	gl "gitlab.com/gitlab-org/api/client-go/v2"
 	"gorm.io/gorm"
 )
@@ -37,7 +37,7 @@ func (pm ProjectModel) GetUserProjects(internalUserID string, page int, perPage 
 }
 
 func init() {
-	resp := database.PublicDB.AutoMigrate(&Project{})
+	resp := legacydb.PublicDB.AutoMigrate(&Project{})
 	if resp != nil {
 		panic(fmt.Sprintf("Error migrating %s table: %s", "projects", resp.Error()))
 	}

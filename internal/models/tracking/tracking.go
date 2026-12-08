@@ -5,7 +5,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/florin-rada/grm-back/internal/database"
+	"github.com/florin-rada/grm-back/internal/legacydb"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -171,7 +171,7 @@ func (tm TrackingRepository) GetVisitors(startTime *time.Time, endTime *time.Tim
 }
 
 func init() {
-	err := database.PublicDB.AutoMigrate(&Event{})
+	err := legacydb.PublicDB.AutoMigrate(&Event{})
 	if err != nil {
 		panic(fmt.Sprintf("Error auto migrating Event: %s", err.Error()))
 	}

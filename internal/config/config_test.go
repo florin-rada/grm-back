@@ -192,3 +192,22 @@ func TestLogValue_RedactsAllSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadDBFrom_NeedsOnlyDatabaseVars(t *testing.T) {
+	cfg, err := LoadDBFrom(map[string]string{
+		"DB_HOST": "a", "DB_USER": "u", "DB_PASS": "p", "DB_NAME": "n",
+		"TOKENS_DB_HOST": "b", "TOKENS_DB_USER": "tu", "TOKENS_DB_PASS": "tp", "TOKENS_DB_NAME": "tn",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PublicDB.Host != "a" || cfg.PrivateDB.Name != "tn" || cfg.PublicDB.Port != 3306 {
+		t.Errorf("unexpected config: %+v", cfg)
+	}
+}
+
+func TestLoadDBFrom_MissingVars(t *testing.T) {
+	if _, err := LoadDBFrom(map[string]string{"DB_HOST": "a"}); err == nil {
+		t.Fatal("want error for missing database variables")
+	}
+}

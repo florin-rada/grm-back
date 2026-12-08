@@ -183,3 +183,28 @@ func writeRedacted(b *strings.Builder, prefix string, attrs []slog.Attr) {
 		b.WriteString(prefix + a.Key + "=" + a.Value.String() + " ")
 	}
 }
+
+// DBConfig is the subset of Config needed by tools that only touch the
+// databases (cmd/migrate), so they need no GitLab, Keycloak or session values.
+type DBConfig struct {
+	PublicDB  DB `envPrefix:"DB_"`
+	PrivateDB DB `envPrefix:"TOKENS_DB_"`
+}
+
+// LoadDB reads only the database settings from the process environment.
+func LoadDB() (*DBConfig, error) {
+	cfg := new(DBConfig)
+	if err := env.Parse(cfg); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// LoadDBFrom is LoadDB with an explicit set of variables. It exists for tests.
+func LoadDBFrom(vars map[string]string) (*DBConfig, error) {
+	cfg := new(DBConfig)
+	if err := env.ParseWithOptions(cfg, env.Options{Environment: vars}); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}

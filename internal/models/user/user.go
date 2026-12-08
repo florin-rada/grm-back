@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/florin-rada/grm-back/internal/apperr"
-	db "github.com/florin-rada/grm-back/internal/database"
+	db "github.com/florin-rada/grm-back/internal/legacydb"
 	"github.com/florin-rada/grm-back/internal/models/gitlab"
 	"github.com/florin-rada/grm-back/internal/models/keycloak"
 	"github.com/florin-rada/grm-back/internal/models/offers"

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/florin-rada/grm-back/internal/database"
+	"github.com/florin-rada/grm-back/internal/legacydb"
 
 	"gorm.io/gorm"
 )
@@ -188,7 +188,7 @@ func (o *OfferRepository) GetDefaultOffer() (Offer, error) {
 	}
 
 	// Add the offer to the database
-	result := database.PublicDB.Create(&offer)
+	result := legacydb.PublicDB.Create(&offer)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -200,7 +200,7 @@ func (o *OfferRepository) GetDefaultOffer() (Offer, error) {
 	 func EditOffer(id uint, updatedOffer Offer) error {
 		// Find the offer to update
 		var offer Offer
-		result := database.PublicDB.First(&offer, id)
+		result := legacydb.PublicDB.First(&offer, id)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -215,7 +215,7 @@ func (o *OfferRepository) GetDefaultOffer() (Offer, error) {
 		offer.Published = updatedOffer.Published
 
 		// Save the changes to the database
-		result = database.PublicDB.Save(&offer)
+		result = legacydb.PublicDB.Save(&offer)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -226,13 +226,13 @@ func (o *OfferRepository) GetDefaultOffer() (Offer, error) {
 	func DeleteOffer(id uint) error {
 		// Find the offer to delete
 		var offer Offer
-		result := database.PublicDB.First(&offer, id)
+		result := legacydb.PublicDB.First(&offer, id)
 		if result.Error != nil {
 			return result.Error
 		}
 
 		// Delete the offer from the database
-		result = database.PublicDB.Delete(&offer)
+		result = legacydb.PublicDB.Delete(&offer)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -241,7 +241,7 @@ func (o *OfferRepository) GetDefaultOffer() (Offer, error) {
 	}
 */
 func init() {
-	err := database.PublicDB.AutoMigrate(&Offer{})
+	err := legacydb.PublicDB.AutoMigrate(&Offer{})
 	if err != nil {
 		panic(fmt.Sprintf("Error migrating `offers` table: %s", err.Error()))
 	}

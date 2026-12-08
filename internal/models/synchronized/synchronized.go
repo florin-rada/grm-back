@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/florin-rada/grm-back/internal/database"
+	"github.com/florin-rada/grm-back/internal/legacydb"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -86,7 +86,7 @@ func (sm *SynchronizedRepository) SaveSyncedDates(userID string, runnerID int64,
 }
 
 func init() {
-	err := database.PublicDB.AutoMigrate(&Synchronized{})
+	err := legacydb.PublicDB.AutoMigrate(&Synchronized{})
 	if err != nil {
 		panic(fmt.Errorf("Error migrating Synchronized db: %s", err.Error()))
 	}

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	db "github.com/florin-rada/grm-back/internal/database"
+	db "github.com/florin-rada/grm-back/internal/legacydb"
 )
 
 type Profile struct {

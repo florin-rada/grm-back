@@ -10,7 +10,7 @@ import (
 	"runtime/pprof"
 	"time"
 
-	"github.com/florin-rada/grm-back/internal/database"
+	"github.com/florin-rada/grm-back/internal/legacydb"
 	"github.com/florin-rada/grm-back/internal/models/gitlab"
 	"github.com/florin-rada/grm-back/internal/models/keycloak"
 	"github.com/florin-rada/grm-back/internal/models/queue"
@@ -123,7 +123,7 @@ func main() {
 		defer pprof.StopCPUProfile()
 	}
 	qm := queue.NewQueueManager(runtime.NumCPU()*1000, runtime.NumCPU()*100)
-	rr := runners_service.NewRunnerRepository(database.PublicDB)
+	rr := runners_service.NewRunnerRepository(legacydb.PublicDB)
 	err := loadData(rr)
 	if err != nil {
 		panic(err.Error())
@@ -142,9 +142,9 @@ func main() {
 			if err != nil {
 				continue
 			}
-			rr := runners_service.NewRunnerRepository(database.PublicDB)
+			rr := runners_service.NewRunnerRepository(legacydb.PublicDB)
 			rs := runners_service.NewRunnersService(rr)
-			js := jobs_service.NewJobsService(jobs_service.NewJobsRepository(database.PublicDB), synchronized.NewSynchronizedRepository(database.PublicDB))
+			js := jobs_service.NewJobsService(jobs_service.NewJobsRepository(legacydb.PublicDB), synchronized.NewSynchronizedRepository(legacydb.PublicDB))
 			for _, r := range ud.RunnersToSync {
 				// first, update the runner statuses
 				addUpdateStatusesToQueue(qm, gitClient, rs, r.ID)
