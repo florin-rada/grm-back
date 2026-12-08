@@ -143,3 +143,42 @@ func TestIsAuthError(t *testing.T) {
 	wrapped := errors.Join(errors.New("ctx"), &gl.ErrorResponse{StatusCode: 401})
 	assert.True(t, IsAuthError(wrapped))
 }
+
+// Another process refreshed first, so our single-use refresh token is rejected:
+// use the token they stored instead of failing.
+func TestClientFactory_RefreshFailsButRowMoved_UsesStored(t *testing.T) {
+	f := gitlabtest.New(t)
+	f.FailNext("/oauth/token", 400)
+	now := time.Now()
+	exp := now.Add(30 * time.Second)
+	later := now.Add(time.Hour)
+	st := &fakeStore{creds: []*credentials.Credentials{
+		{UserID: 1, InstanceURL: f.URL(), OAuthAccessToken: "oldA", OAuthRefreshToken: "oldR", OAuthExpiresAt: &exp, UpdatedAt: now.Add(-time.Minute)},
+		{UserID: 1, InstanceURL: f.URL(), OAuthAccessToken: "theirA", OAuthRefreshToken: "theirR", OAuthExpiresAt: &later, UpdatedAt: now},
+	}}
+	_, _, err := newFactory(f, st, now).ForUser(context.Background(), 1)
+	require.NoError(t, err)
+	assert.Equal(t, 2, st.gets)
+	assert.Empty(t, st.casToks)
+}
+
+func TestClientFactory_RefreshFailsRowUnchanged_Upstream(t *testing.T) {
+	f := gitlabtest.New(t)
+	f.FailNext("/oauth/token", 400)
+	now := time.Now()
+	exp := now.Add(30 * time.Second)
+	st := &fakeStore{creds: []*credentials.Credentials{
+		{UserID: 1, InstanceURL: f.URL(), OAuthAccessToken: "oldA", OAuthRefreshToken: "oldR", OAuthExpiresAt: &exp, UpdatedAt: now},
+	}}
+	_, _, err := newFactory(f, st, now).ForUser(context.Background(), 1)
+	require.ErrorIs(t, err, apperr.ErrUpstream)
+	assert.NotContains(t, err.Error(), "oldR")
+}
+
+func TestClientFactory_PATWithoutInstance_Errors(t *testing.T) {
+	f := gitlabtest.New(t)
+	st := &fakeStore{creds: []*credentials.Credentials{{UserID: 1, PAT: "glpat-x"}}}
+	_, _, err := newFactory(f, st, time.Now()).ForUser(context.Background(), 1)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "glpat-x")
+}

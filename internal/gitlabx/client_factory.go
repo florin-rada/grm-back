@@ -77,6 +77,12 @@ func (f *ClientFactory) refresh(ctx context.Context, userID uint64, c *credentia
 	stale := &oauth2.Token{RefreshToken: c.OAuthRefreshToken, Expiry: f.now().Add(-time.Hour)}
 	tok, err := f.oauth.TokenSource(ctx, stale).Token()
 	if err != nil {
+		// GitLab refresh tokens are single-use: if another process refreshed
+		// first, ours is now invalid. Use what they stored when the row moved.
+		if again, gerr := f.store.Get(ctx, userID); gerr == nil &&
+			!again.UpdatedAt.Equal(c.UpdatedAt) && again.OAuthAccessToken != "" {
+			return again.OAuthAccessToken, nil
+		}
 		return "", apperr.Wrap(apperr.ErrUpstream, "gitlab token refresh failed", err)
 	}
 	if tok.RefreshToken == "" {
@@ -106,6 +112,11 @@ func (f *ClientFactory) refresh(ctx context.Context, userID uint64, c *credentia
 // ForToken builds a client for an explicit token. oauth selects bearer OAuth
 // authentication instead of a personal access token header.
 func (f *ClientFactory) ForToken(instanceURL, token string, oauth bool) (*gl.Client, error) {
+	if instanceURL == "" {
+		// gl.WithBaseURL("") would silently fall back to gitlab.com and send
+		// the token there.
+		return nil, errors.New("create gitlab client: empty instance URL")
+	}
 	var (
 		cl  *gl.Client
 		err error
