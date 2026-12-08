@@ -12,7 +12,7 @@ import (
 // Schema versions this build of the code expects.
 const (
 	ExpectedPublicVersion  uint = 1
-	ExpectedPrivateVersion uint = 1
+	ExpectedPrivateVersion uint = 2
 )
 
 const errNoSuchTable = 1146 // MySQL ER_NO_SUCH_TABLE

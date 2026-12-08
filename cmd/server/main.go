@@ -12,8 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gin-contrib/sessions"
-	gormsessions "github.com/gin-contrib/sessions/gorm"
 	"gorm.io/gorm"
 
 	"github.com/florin-rada/grm-back/internal/config"
@@ -59,14 +57,9 @@ func run() error {
 		return err
 	}
 
-	store := gormsessions.NewStore(privateDB, true, []byte(cfg.Session.Secret))
-	store.Options(sessions.Options{
-		Path:     "/",
-		MaxAge:   int(cfg.Session.MaxAge.Seconds()),
-		Secure:   cfg.Session.Secure,
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-	})
+	quit := make(chan struct{})
+	defer close(quit) // stops the expired-session cleanup goroutine
+	store := httpapi.NewSessionStore(privateDB, cfg.Session, quit)
 
 	router := httpapi.NewRouter(httpapi.Deps{
 		Config:   cfg,

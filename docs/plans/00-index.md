@@ -65,6 +65,7 @@ Phases that can run at the same time: **05 ∥ 06**, and **08 ∥ 10** (09 waits
 |----|---------|------|-------|
 | public | 000001 | `init` | 02 |
 | private | 000001 | `init` | 02 |
+| private | 000002 | `sessions` (gormstore table; server never auto-creates) | 02 |
 | public | 000002 | `cost_models` | 07 |
 | public | 000003 | `insights` | 08 |
 | public | 000004 | `alerts` | 09 |
