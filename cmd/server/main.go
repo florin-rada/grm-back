@@ -17,6 +17,7 @@ import (
 	"github.com/florin-rada/grm-back/internal/auth/keycloak"
 	"github.com/florin-rada/grm-back/internal/config"
 	authctl "github.com/florin-rada/grm-back/internal/controllers/auth"
+	costctl "github.com/florin-rada/grm-back/internal/controllers/cost"
 	jobsctl "github.com/florin-rada/grm-back/internal/controllers/jobs"
 	mectl "github.com/florin-rada/grm-back/internal/controllers/me"
 	pipelinesctl "github.com/florin-rada/grm-back/internal/controllers/pipelines"
@@ -30,6 +31,7 @@ import (
 	"github.com/florin-rada/grm-back/internal/gitlabx"
 	"github.com/florin-rada/grm-back/internal/httpapi"
 	"github.com/florin-rada/grm-back/internal/services/access"
+	costsvc "github.com/florin-rada/grm-back/internal/services/cost"
 	"github.com/florin-rada/grm-back/internal/services/credentials"
 	jobssvc "github.com/florin-rada/grm-back/internal/services/jobs"
 	"github.com/florin-rada/grm-back/internal/services/offers"
@@ -109,6 +111,7 @@ func run() error {
 		trackingctl.New(trackingsvc.NewRepository(publicDB)),
 		teamsctl.New(teamsSvc, accessSvc),
 		runnersctl.New(runnerssvc.NewService(runnerssvc.NewRepository(publicDB), accessSvc, factory, teamsSvc)),
+		costctl.NewModels(costsvc.NewModelsService(costsvc.NewModelsRepository(publicDB), accessSvc)),
 		jobsctl.New(jobssvc.NewService(jobssvc.NewRepository(publicDB), accessSvc, scoper)),
 		pipelinesctl.New(pipelinessvc.NewService(pipelinessvc.NewRepository(publicDB), accessSvc)),
 		projectsctl.New(projects),
