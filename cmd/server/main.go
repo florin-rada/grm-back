@@ -19,6 +19,8 @@ import (
 	authctl "github.com/florin-rada/grm-back/internal/controllers/auth"
 	jobsctl "github.com/florin-rada/grm-back/internal/controllers/jobs"
 	mectl "github.com/florin-rada/grm-back/internal/controllers/me"
+	pipelinesctl "github.com/florin-rada/grm-back/internal/controllers/pipelines"
+	projectsctl "github.com/florin-rada/grm-back/internal/controllers/projects"
 	runnersctl "github.com/florin-rada/grm-back/internal/controllers/runners"
 	teamsctl "github.com/florin-rada/grm-back/internal/controllers/teams"
 	trackingctl "github.com/florin-rada/grm-back/internal/controllers/tracking"
@@ -30,6 +32,8 @@ import (
 	"github.com/florin-rada/grm-back/internal/services/credentials"
 	jobssvc "github.com/florin-rada/grm-back/internal/services/jobs"
 	"github.com/florin-rada/grm-back/internal/services/offers"
+	pipelinessvc "github.com/florin-rada/grm-back/internal/services/pipelines"
+	projectssvc "github.com/florin-rada/grm-back/internal/services/projects"
 	reportssvc "github.com/florin-rada/grm-back/internal/services/reports"
 	runnerssvc "github.com/florin-rada/grm-back/internal/services/runners"
 	teamssvc "github.com/florin-rada/grm-back/internal/services/teams"
@@ -104,6 +108,8 @@ func run() error {
 		teamsctl.New(teamsSvc, accessSvc),
 		runnersctl.New(runnerssvc.NewService(runnerssvc.NewRepository(publicDB), accessSvc, factory, teamsSvc)),
 		jobsctl.New(jobssvc.NewService(jobssvc.NewRepository(publicDB), accessSvc, scoper)),
+		pipelinesctl.New(pipelinessvc.NewService(pipelinessvc.NewRepository(publicDB), accessSvc)),
+		projectsctl.New(projectssvc.NewService(projectssvc.NewRepository(publicDB), accessSvc)),
 	}
 	registrars = append(registrars, authctl.KeycloakRegistrars(cfg.Keycloak, kc, usersSvc)...)
 
