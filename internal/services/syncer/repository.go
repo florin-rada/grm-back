@@ -74,6 +74,9 @@ func (r *Repository) RunnersToSync(ctx context.Context) ([]RunnerToSync, error) 
 // oldest first, with the GitLab id of their project. Jobs without a project
 // are left out, as they can't be fetched.
 func (r *Repository) OpenJobs(ctx context.Context, runnerID uint64, limit int) ([]OpenJob, error) {
+	if limit <= 0 { // GORM: Limit(0) returns nothing and a negative limit none
+		return []OpenJob{}, nil
+	}
 	var out []OpenJob
 	err := r.db.WithContext(ctx).Table("jobs j").
 		Joins("JOIN projects p ON p.id = j.project_id").
