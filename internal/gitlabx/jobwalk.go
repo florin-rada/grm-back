@@ -17,7 +17,8 @@ type WalkLimits struct {
 }
 
 // WalkResult is the outcome of WalkNewJobs. Jobs are newest first. HighestID is
-// the highest job id seen (nil when the runner has no jobs). HitPageCap is true
+// the highest job id seen newer than the cursor, including one beyond the
+// horizon (nil when there is no such job: keep the existing cursor). HitPageCap is true
 // when the page cap ended the walk while older jobs were left unread.
 type WalkResult struct {
 	Jobs       []*gl.Job
@@ -49,12 +50,15 @@ func WalkNewJobs(ctx context.Context, c *gl.Client, gitlabRunnerID int64, lastJo
 			if lastJobID != nil && j.ID <= *lastJobID {
 				return res, nil
 			}
-			if useHorizon && j.CreatedAt != nil && j.CreatedAt.Before(lim.Horizon) {
-				return res, nil
-			}
+			// Counted before the horizon check: a first sync of a runner whose
+			// jobs are all older than the horizon still sets the cursor, so
+			// the next run doesn't fetch the same page again.
 			if res.HighestID == nil || j.ID > *res.HighestID {
 				id := j.ID
 				res.HighestID = &id
+			}
+			if useHorizon && j.CreatedAt != nil && j.CreatedAt.Before(lim.Horizon) {
+				return res, nil
 			}
 			res.Jobs = append(res.Jobs, j)
 		}

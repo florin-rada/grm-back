@@ -100,3 +100,15 @@ func TestWalkNewJobs_ContextCancelled(t *testing.T) {
 	_, err := WalkNewJobs(ctx, walkClient(t, f), 5, nil, WalkLimits{MaxPages: 5})
 	require.Error(t, err)
 }
+
+// A quiet runner whose jobs all predate the horizon still yields a cursor.
+func TestWalkNewJobs_AllBeyondHorizon_SetsHighestID(t *testing.T) {
+	f := gitlabtest.New(t)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	seedJobs(f, 5, 1, 20, base)
+	res, err := WalkNewJobs(context.Background(), walkClient(t, f), 5, nil, WalkLimits{Horizon: base.Add(time.Hour), MaxPages: 50})
+	require.NoError(t, err)
+	require.Empty(t, res.Jobs)
+	require.NotNil(t, res.HighestID)
+	require.Equal(t, int64(20), *res.HighestID)
+}
