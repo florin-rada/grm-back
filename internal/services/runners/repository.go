@@ -288,6 +288,13 @@ func (r *Repository) UserInRunnerTeams(ctx context.Context, runnerID, userID uin
 	return n > 0, err
 }
 
+// MemberTeamIDs returns the ids of the teams the user belongs to.
+func (r *Repository) MemberTeamIDs(ctx context.Context, userID uint64) ([]uint64, error) {
+	var ids []uint64
+	err := r.db.WithContext(ctx).Table("team_members").Where("user_id = ?", userID).Pluck("team_id", &ids).Error
+	return ids, err
+}
+
 // InTx runs fn in a transaction retried on deadlock; fn must have no side
 // effects outside the transaction.
 func (r *Repository) InTx(ctx context.Context, fn func(tx *gorm.DB) error) error {

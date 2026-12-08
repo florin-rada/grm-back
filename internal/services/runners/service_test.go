@@ -19,6 +19,8 @@ import (
 )
 
 type fakeStore struct {
+	teams    []TeamRef // returned by List as the runner's teams
+	myTeams  []uint64  // MemberTeamIDs result
 	rn       runner.Runner
 	member   bool
 	updated  *runner.Runner
@@ -28,7 +30,7 @@ type fakeStore struct {
 
 func (f *fakeStore) Get(context.Context, uint64) (runner.Runner, error) { return f.rn, nil }
 func (f *fakeStore) List(_ context.Context, ids []uint64, _ ListFilter, _ httpapi.Page) ([]RunnerView, int64, error) {
-	return []RunnerView{{Runner: f.rn}}, 1, nil
+	return []RunnerView{{Runner: f.rn, Teams: append([]TeamRef(nil), f.teams...)}}, 1, nil
 }
 func (f *fakeStore) UpsertFromGitlab(_ context.Context, _ *gorm.DB, r runner.Runner) (runner.Runner, error) {
 	return r, nil
@@ -45,6 +47,7 @@ func (f *fakeStore) PersonalTeamID(context.Context, uint64) (uint64, error) { re
 func (f *fakeStore) UserInRunnerTeams(context.Context, uint64, uint64) (bool, error) {
 	return f.member, nil
 }
+func (f *fakeStore) MemberTeamIDs(context.Context, uint64) ([]uint64, error) { return f.myTeams, nil }
 func (f *fakeStore) InTx(_ context.Context, fn func(tx *gorm.DB) error) error {
 	f.inTx++
 	return fn(nil)
@@ -133,8 +136,14 @@ func TestSetSyncUser_Validation(t *testing.T) {
 		s := newSvc(t, st, fakePolicy{}, fx, map[uint64]error{2: boom})
 		require.ErrorIs(t, s.SetSyncUser(context.Background(), 1, 1, 2), boom)
 	})
+	t.Run("credentials for another instance", func(t *testing.T) {
+		st := &fakeStore{member: true, rn: runner.Runner{ID: 1, InstanceURL: "https://other.example/api/v4"}}
+		err := newSvc(t, st, fakePolicy{}, fx, nil).SetSyncUser(context.Background(), 1, 1, 2)
+		require.ErrorIs(t, err, apperr.ErrValidation)
+		require.Nil(t, st.syncUser)
+	})
 	t.Run("ok", func(t *testing.T) {
-		st := &fakeStore{member: true}
+		st := &fakeStore{member: true, rn: runner.Runner{ID: 1, InstanceURL: fx.URL()}}
 		require.NoError(t, newSvc(t, st, fakePolicy{}, fx, nil).SetSyncUser(context.Background(), 1, 1, 2))
 		require.NotNil(t, st.syncUser)
 		require.Equal(t, uint64(2), *st.syncUser)
@@ -184,4 +193,37 @@ func TestGitlabErr_Mapping(t *testing.T) {
 	require.ErrorIs(t, gitlabErr(er(403), nil), apperr.ErrForbidden)
 	require.ErrorIs(t, gitlabErr(er(500), nil), apperr.ErrUpstream)
 	require.ErrorIs(t, gitlabErr(errors.New("dial"), nil), apperr.ErrUpstream)
+}
+
+// A runner shared with another tenant's team must not reveal that team.
+func TestViews_OnlyCallersTeams(t *testing.T) {
+	fx := gitlabtest.New(t)
+	st := &fakeStore{
+		rn:      runner.Runner{ID: 1, InstanceURL: fx.URL()},
+		teams:   []TeamRef{{ID: 10, Name: "mine"}, {ID: 20, Name: "secret-other-tenant"}},
+		myTeams: []uint64{10},
+	}
+	s := newSvc(t, st, fakePolicy{}, fx, nil)
+
+	v, err := s.Get(context.Background(), 1, 1)
+	require.NoError(t, err)
+	require.Equal(t, []TeamRef{{ID: 10, Name: "mine"}}, v.Teams)
+
+	list, _, err := s.List(context.Background(), 1, ListFilter{}, httpapi.Page{Page: 1, PerPage: 25})
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.Equal(t, []TeamRef{{ID: 10, Name: "mine"}}, list[0].Teams)
+}
+
+// sync_active is local: toggling it alone must not need GitLab at all.
+func TestUpdate_SyncActiveOnly_NoGitlabCall(t *testing.T) {
+	fx := gitlabtest.New(t)
+	st := &fakeStore{rn: runner.Runner{ID: 1, InstanceURL: fx.URL(), GitlabRunnerID: 5, SyncActive: true}}
+	s := newSvc(t, st, fakePolicy{}, fx, map[uint64]error{1: apperr.ErrNoGitlabCredentials})
+	off := false
+	_, err := s.Update(context.Background(), 1, 1, UpdateInput{SyncActive: &off})
+	require.NoError(t, err)
+	require.NotNil(t, st.updated)
+	require.False(t, st.updated.SyncActive)
+	require.Empty(t, fx.Requests())
 }

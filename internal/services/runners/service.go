@@ -37,6 +37,7 @@ type store interface {
 	RegisteredIDs(ctx context.Context, instanceURL string, gids []int64) (map[int64]uint64, error)
 	PersonalTeamID(ctx context.Context, userID uint64) (uint64, error)
 	UserInRunnerTeams(ctx context.Context, runnerID, userID uint64) (bool, error)
+	MemberTeamIDs(ctx context.Context, userID uint64) ([]uint64, error)
 	InTx(ctx context.Context, fn func(tx *gorm.DB) error) error
 }
 
@@ -104,7 +105,7 @@ func gitlabErr(err error, resp *gl.Response) error {
 	return apperr.Wrap(apperr.ErrUpstream, "gitlab error", err)
 }
 
-func (s *Service) view(ctx context.Context, id uint64) (RunnerView, error) {
+func (s *Service) view(ctx context.Context, actorID, id uint64) (RunnerView, error) {
 	vs, _, err := s.repo.List(ctx, []uint64{id}, ListFilter{}, httpapi.Page{Page: 1, PerPage: 1})
 	if err != nil {
 		return RunnerView{}, err
@@ -112,7 +113,33 @@ func (s *Service) view(ctx context.Context, id uint64) (RunnerView, error) {
 	if len(vs) == 0 {
 		return RunnerView{}, notFound("runner not found")
 	}
+	if err := s.onlyOwnTeams(ctx, actorID, vs); err != nil {
+		return RunnerView{}, err
+	}
 	return vs[0], nil
+}
+
+// onlyOwnTeams drops from each view the teams the actor is not a member of,
+// so a shared runner never reveals other tenants' team names or ids.
+func (s *Service) onlyOwnTeams(ctx context.Context, actorID uint64, vs []RunnerView) error {
+	ids, err := s.repo.MemberTeamIDs(ctx, actorID)
+	if err != nil {
+		return err
+	}
+	mine := make(map[uint64]bool, len(ids))
+	for _, id := range ids {
+		mine[id] = true
+	}
+	for i := range vs {
+		kept := make([]TeamRef, 0, len(vs[i].Teams))
+		for _, t := range vs[i].Teams {
+			if mine[t.ID] {
+				kept = append(kept, t)
+			}
+		}
+		vs[i].Teams = kept
+	}
+	return nil
 }
 
 // Register adds the GitLab runner to a team (the actor's personal team when
@@ -161,7 +188,7 @@ func (s *Service) Register(ctx context.Context, actorID uint64, gitlabRunnerID i
 	if err != nil {
 		return RunnerView{}, err
 	}
-	return s.view(ctx, saved.ID)
+	return s.view(ctx, actorID, saved.ID)
 }
 
 // List returns the runners visible to the actor.
@@ -175,7 +202,14 @@ func (s *Service) List(ctx context.Context, actorID uint64, f ListFilter, p http
 	if err != nil {
 		return nil, 0, err
 	}
-	return s.repo.List(ctx, ids, f, p)
+	vs, total, err := s.repo.List(ctx, ids, f, p)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := s.onlyOwnTeams(ctx, actorID, vs); err != nil {
+		return nil, 0, err
+	}
+	return vs, total, nil
 }
 
 // Get returns a runner to a member of one of its teams.
@@ -183,7 +217,7 @@ func (s *Service) Get(ctx context.Context, actorID, runnerID uint64) (RunnerView
 	if err := s.access.RequireRunner(ctx, actorID, runnerID, team.RoleMember); err != nil {
 		return RunnerView{}, err
 	}
-	return s.view(ctx, runnerID)
+	return s.view(ctx, actorID, runnerID)
 }
 
 func validateUpdate(in UpdateInput) error {
@@ -219,6 +253,15 @@ func (s *Service) Update(ctx context.Context, actorID, runnerID uint64, in Updat
 	if err != nil {
 		return RunnerView{}, err
 	}
+	if !in.touchesGitlab() { // sync_active only: a local setting, no GitLab call
+		if in.SyncActive != nil {
+			rn.SyncActive = *in.SyncActive
+			if err := s.repo.UpdateLocal(ctx, rn); err != nil {
+				return RunnerView{}, err
+			}
+		}
+		return s.view(ctx, actorID, runnerID)
+	}
 	cl, instanceURL, err := s.factory.ForUser(ctx, actorID)
 	if err != nil {
 		return RunnerView{}, err
@@ -250,7 +293,7 @@ func (s *Service) Update(ctx context.Context, actorID, runnerID uint64, in Updat
 	if err := s.repo.UpdateLocal(ctx, updated); err != nil {
 		return RunnerView{}, err
 	}
-	return s.view(ctx, runnerID)
+	return s.view(ctx, actorID, runnerID)
 }
 
 // SetSyncUser makes userID the user whose credentials synchronize the runner.
@@ -267,11 +310,19 @@ func (s *Service) SetSyncUser(ctx context.Context, actorID, runnerID, userID uin
 	if !ok {
 		return apperr.Validation("user is not a member of any of the runner's teams")
 	}
-	if _, _, err := s.factory.ForUser(ctx, userID); err != nil {
+	_, instanceURL, err := s.factory.ForUser(ctx, userID)
+	if err != nil {
 		if errors.Is(err, apperr.ErrNoGitlabCredentials) {
 			return apperr.Validation("user has no GitLab credentials")
 		}
 		return err
+	}
+	rn, err := s.repo.Get(ctx, runnerID)
+	if err != nil {
+		return err
+	}
+	if instanceURL != rn.InstanceURL {
+		return apperr.Validation("user's GitLab credentials are for a different instance than this runner")
 	}
 	return s.repo.SetSyncUser(ctx, runnerID, &userID)
 }
@@ -314,4 +365,10 @@ func (s *Service) ListFromGitlab(ctx context.Context, actorID uint64) ([]GitlabR
 		}
 	}
 	return out, nil
+}
+
+// touchesGitlab reports whether the update changes any GitLab-owned field.
+func (in UpdateInput) touchesGitlab() bool {
+	return in.Description != nil || in.Paused != nil || in.Tags != nil || in.RunUntagged != nil ||
+		in.MaximumTimeout != nil || in.Locked != nil
 }
