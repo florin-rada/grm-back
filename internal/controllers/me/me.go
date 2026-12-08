@@ -5,9 +5,9 @@ package me
 import (
 	"context"
 	"errors"
+	"github.com/florin-rada/grm-back/internal/controllers/auth"
 	"net/http"
 
-	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 	gl "gitlab.com/gitlab-org/api/client-go/v2"
 
@@ -132,9 +132,6 @@ func (m *Controller) clearPAT(c *gin.Context) {
 }
 
 func (m *Controller) logout(c *gin.Context) {
-	s := sessions.Default(c)
-	s.Clear()
-	s.Options(sessions.Options{Path: "/", MaxAge: -1})
-	_ = s.Save()
+	auth.ClearSession(c)
 	c.Status(http.StatusNoContent)
 }

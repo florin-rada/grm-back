@@ -30,17 +30,18 @@ func (f fakeUsers) Get(_ context.Context, id uint64) (*user.User, error) {
 
 type fakeKC struct {
 	keycloak.Client
-	active       bool
-	refreshErr   error
-	introspects  int
-	refreshes    int
-	newAccess    string
-	lastRefreshT string
+	active        bool
+	introspectErr error
+	refreshErr    error
+	introspects   int
+	refreshes     int
+	newAccess     string
+	lastRefreshT  string
 }
 
 func (f *fakeKC) Introspect(context.Context, string) (bool, error) {
 	f.introspects++
-	return f.active, nil
+	return f.active, f.introspectErr
 }
 
 func (f *fakeKC) Refresh(_ context.Context, rt string) (*keycloak.Tokens, error) {
@@ -214,4 +215,21 @@ func TestSessionNumbers(t *testing.T) {
 	}
 	_, ok := asUint64("7")
 	require.False(t, ok)
+}
+
+// A Keycloak outage must deny the request without logging the user out.
+func TestRequireAuth_KeycloakUpstreamError_502KeepsSession(t *testing.T) {
+	cases := map[string]*fakeKC{
+		"introspect": {introspectErr: apperr.Wrap(apperr.ErrKeycloakUpstream, "keycloak error", nil)},
+		"refresh":    {refreshErr: apperr.Wrap(apperr.ErrKeycloakUpstream, "keycloak error", nil)},
+	}
+	for name, kc := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newMW(t, fakeUsers{}, kc)
+			w := e.do("/protected", e.login(t, "provider=keycloak&age=3600"))
+			require.Equal(t, http.StatusBadGateway, w.Code)
+			require.Zero(t, e.handled)
+			require.False(t, cleared(w))
+		})
+	}
 }

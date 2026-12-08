@@ -5,6 +5,7 @@ package auth
 import (
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
+	"log/slog"
 )
 
 // Session keys, in one place.
@@ -39,9 +40,16 @@ func startSessionWith(c *gin.Context, userID uint64, provider string, extra map[
 
 // clearSession ends the session. The error is ignored: there is nothing left
 // to protect if the store cannot be written, and the cookie is expired anyway.
-func clearSession(c *gin.Context) {
+func clearSession(c *gin.Context) { ClearSession(c) }
+
+// ClearSession empties the session and expires its cookie. A failed save is
+// logged: the server-side session would otherwise stay valid while the client
+// believes it logged out.
+func ClearSession(c *gin.Context) {
 	s := sessions.Default(c)
 	s.Clear()
 	s.Options(sessions.Options{Path: "/", MaxAge: -1})
-	_ = s.Save()
+	if err := s.Save(); err != nil {
+		slog.Error("clear session: save failed", "error", err)
+	}
 }

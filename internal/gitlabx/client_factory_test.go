@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -181,4 +183,29 @@ func TestClientFactory_PATWithoutInstance_Errors(t *testing.T) {
 	_, _, err := newFactory(f, st, time.Now()).ForUser(context.Background(), 1)
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "glpat-x")
+}
+
+// A PAT must not follow a redirect to another host (Private-Token would be
+// forwarded there).
+func TestForToken_RefusesCrossHostRedirect(t *testing.T) {
+	var leaked atomic.Bool
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Private-Token") != "" {
+			leaked.Store(true)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":1}`))
+	}))
+	t.Cleanup(evil.Close)
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, evil.URL+r.URL.Path, http.StatusFound)
+	}))
+	t.Cleanup(redirector.Close)
+
+	f := NewClientFactory(&fakeStore{}, &oauth2.Config{}, time.Now)
+	cl, err := f.ForToken(redirector.URL+"/api/v4", "glpat-secret", false)
+	require.NoError(t, err)
+	_, _, err = cl.Users.CurrentUser()
+	require.Error(t, err)
+	require.False(t, leaked.Load(), "token was sent to the redirect target")
 }

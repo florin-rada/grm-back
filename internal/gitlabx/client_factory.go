@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -121,10 +122,11 @@ func (f *ClientFactory) ForToken(instanceURL, token string, oauth bool) (*gl.Cli
 		cl  *gl.Client
 		err error
 	)
+	opts := []gl.ClientOptionFunc{gl.WithBaseURL(instanceURL), gl.WithHTTPClient(newHTTPClient())}
 	if oauth {
-		cl, err = gl.NewOAuthClient(token, gl.WithBaseURL(instanceURL))
+		cl, err = gl.NewOAuthClient(token, opts...)
 	} else {
-		cl, err = gl.NewClient(token, gl.WithBaseURL(instanceURL))
+		cl, err = gl.NewClient(token, opts...)
 	}
 	if err != nil {
 		// The error names the URL, never the token.
@@ -144,6 +146,30 @@ func OAuthConfig(cfg config.GitLab) *oauth2.Config {
 			AuthURL:   cfg.AuthURL,
 			TokenURL:  cfg.TokenURL,
 			AuthStyle: oauth2.AuthStyleInParams,
+		},
+	}
+}
+
+// httpTimeout bounds every GitLab API call.
+const httpTimeout = 30 * time.Second
+
+// newHTTPClient returns the HTTP client for GitLab calls. Redirects to another
+// host are not followed: Go forwards custom headers such as Private-Token on
+// redirects, so following one could send the token to a third party.
+func newHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: httpTimeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return errors.New("gitlab: too many redirects")
+			}
+			if req.URL.Host != via[0].URL.Host || req.URL.Scheme != via[0].URL.Scheme {
+				// Stop here and hand back the 3xx itself: the caller sees an
+				// error status, nothing is sent to the other host, and the
+				// retrying transport has no transport error to retry.
+				return http.ErrUseLastResponse
+			}
+			return nil
 		},
 	}
 }
