@@ -119,11 +119,14 @@ func (r *Repository) TopJobsWeighted(ctx context.Context, rates map[uint64]decim
 		sb.WriteString(" WHEN ? THEN ?")
 		vars = append(vars, id, rates[id].String())
 	}
-	sb.WriteString(" ELSE 0 END DESC")
+	// Through Clauses, as one expression: GORM 1.23's Order() ignores a
+	// clause.OrderBy value, and a second Order() would replace an Expression
+	// OrderBy. Either way the CASE would be silently dropped.
+	sb.WriteString(" ELSE 0 END DESC, id DESC")
 	tx := filterJobs(r.db.WithContext(ctx).Model(&job.Job{}), ids, f.From, f.To,
 		f.ProjectIDs, f.Statuses, f.Branches, f.Names).
-		Order(clause.OrderBy{Expression: clause.Expr{SQL: sb.String(), Vars: vars}}).
-		Order("id DESC").Limit(limit)
+		Clauses(clause.OrderBy{Expression: clause.Expr{SQL: sb.String(), Vars: vars}}).
+		Limit(limit)
 	var jobs []job.Job
 	if err := tx.Find(&jobs).Error; err != nil {
 		return nil, fmt.Errorf("top jobs: %w", err)

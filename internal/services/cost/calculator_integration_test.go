@@ -229,8 +229,10 @@ func TestTopJobs_RankedByCostNotDuration(t *testing.T) {
 	testutil.Assign(t, db, tm, dear, false)
 	rateModel(t, db, costmodel.TypePerRunner, &tm, "0.1", "USD", func(m *costmodel.CostModel) { m.RunnerID = &cheap.ID })
 	rateModel(t, db, costmodel.TypePerRunner, &tm, "1", "USD", func(m *costmodel.CostModel) { m.RunnerID = &dear.ID })
-	jobAt(t, db, cheap, 0, 600) // 10 min * 0.1 = 1.00
+	// The dearer job is created FIRST (lower id), so id order can't produce
+	// the expected ranking by accident.
 	jobAt(t, db, dear, 0, 120)  // 2 min * 1.0 = 2.00
+	jobAt(t, db, cheap, 0, 600) // 10 min * 0.1 = 1.00
 
 	out, err := calc(db).TopJobs(context.Background(), u.ID, filter(3), 10)
 	require.NoError(t, err)
@@ -243,6 +245,7 @@ func TestTopJobs_RankedByCostNotDuration(t *testing.T) {
 	out, err = calc(db).TopJobs(context.Background(), u.ID, filter(3), 1)
 	require.NoError(t, err)
 	require.Len(t, out["USD"], 1)
+	require.Equal(t, dear.ID, out["USD"][0].Job.RunnerID, "the limit keeps the costliest job")
 }
 
 func TestTopJobs_PerCurrency(t *testing.T) {
