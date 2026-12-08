@@ -36,6 +36,7 @@ var (
 	ErrValidation          = &Error{Code: "validation_failed", Status: 422, Message: "validation failed"}
 	ErrNoGitlabCredentials = &Error{Code: "gitlab_credentials_missing", Status: 412, Message: "gitlab credentials missing"}
 	ErrUpstream            = &Error{Code: "gitlab_error", Status: 502, Message: "gitlab error"}
+	ErrKeycloakUpstream    = &Error{Code: "keycloak_error", Status: 502, Message: "keycloak error"}
 )
 
 // Validation returns a validation_failed error with the given message.

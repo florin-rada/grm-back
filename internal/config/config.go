@@ -157,6 +157,7 @@ func (c *Config) Validate() error {
 			{"KEYCLOAK_CLIENT_ID", c.Keycloak.ClientID},
 			{"KEYCLOAK_REALM", c.Keycloak.Realm},
 			{"KEYCLOAK_SECRET", c.Keycloak.Secret},
+			{"KEYCLOAK_ADMIN_CLI_SECRET", c.Keycloak.AdminCLISecret},
 		}
 		for _, r := range required {
 			if r.value == "" {

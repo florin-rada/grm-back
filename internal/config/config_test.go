@@ -145,12 +145,12 @@ func TestLoadFrom_EmptyRequiredValueRejected(t *testing.T) {
 }
 
 func TestLoadFrom_KeycloakEnabledRequiresSettings(t *testing.T) {
-	env := without(validEnv(), "KEYCLOAK_HOST", "KEYCLOAK_SECRET")
+	env := without(validEnv(), "KEYCLOAK_HOST", "KEYCLOAK_SECRET", "KEYCLOAK_ADMIN_CLI_SECRET")
 	_, err := LoadFrom(env)
 	if err == nil {
 		t.Fatal("expected error when keycloak is enabled without settings")
 	}
-	for _, k := range []string{"KEYCLOAK_HOST", "KEYCLOAK_SECRET"} {
+	for _, k := range []string{"KEYCLOAK_HOST", "KEYCLOAK_SECRET", "KEYCLOAK_ADMIN_CLI_SECRET"} {
 		if !strings.Contains(err.Error(), k) {
 			t.Errorf("error %q does not mention %s", err, k)
 		}

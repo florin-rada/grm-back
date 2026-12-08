@@ -21,10 +21,19 @@ const (
 // startSession begins a logged-in session. It clears every key first so that
 // a pre-login session cannot be fixated, then stores the user and provider.
 func startSession(c *gin.Context, userID uint64, provider string) error {
+	return startSessionWith(c, userID, provider, nil)
+}
+
+// startSessionWith is startSession plus provider-specific keys, written in the
+// same single save so a session never exists half-initialised.
+func startSessionWith(c *gin.Context, userID uint64, provider string, extra map[string]any) error {
 	s := sessions.Default(c)
 	s.Clear()
 	s.Set(sessUserID, userID)
 	s.Set(sessProvider, provider)
+	for k, v := range extra {
+		s.Set(k, v)
+	}
 	return s.Save()
 }
 

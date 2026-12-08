@@ -108,6 +108,8 @@ Module path: `github.com/florin-rada/grm-back`. Every package below is under `in
 
 Routes are added only through each controller's `Register(public, authed *gin.RouterGroup)`, and `cmd/server/main.go` appends that controller to `Deps.Registrars`. This keeps merge conflicts between phases that run in parallel down to one line in `main.go`.
 
+JSON field names in API responses are snake_case. Every model or DTO a handler returns has an explicit `json:"..."` tag on each field. Internal linking ids and secrets are tagged `json:"-"` (for example `user.User.KeycloakSub`, and anything credential-related). A phase that first exposes a model adds its tags and a JSON-shape unit test. This was added during phase 03, when `user.User` was first returned.
+
 ## 5. Working rules for every phase
 
 - Base branch: `refactor`. Create one branch per phase: `phase-NN-<slug>`. Merge in dependency order.

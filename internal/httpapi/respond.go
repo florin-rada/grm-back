@@ -50,6 +50,10 @@ func Fail(c *gin.Context, err error) {
 	status, body := mapError(err)
 	if status == http.StatusInternalServerError {
 		slog.Error("unhandled error", "error", err, "method", c.Request.Method, "path", c.Request.URL.Path)
+	} else if status >= 500 {
+		// Upstream failures: log the cause (never returned to the client).
+		// Causes come from GitLab/Keycloak responses and carry no tokens.
+		slog.Warn("upstream error", "code", body.Code, "cause", errors.Unwrap(err), "method", c.Request.Method, "path", c.Request.URL.Path)
 	}
 	c.AbortWithStatusJSON(status, gin.H{"error": body})
 }

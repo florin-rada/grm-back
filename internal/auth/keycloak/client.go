@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/Nerzal/gocloak/v12"
 
@@ -53,7 +54,20 @@ func NewGocloakClient(cfg config.Keycloak) Client {
 // upstream wraps err without leaking request data: only the status/message
 // Keycloak returned is kept (gocloak errors do not include credentials).
 func upstream(err error) error {
-	return apperr.Wrap(apperr.ErrUpstream, "keycloak error", err)
+	return apperr.Wrap(apperr.ErrKeycloakUpstream, "keycloak error", err)
+}
+
+// isBadGrant reports whether Keycloak rejected the user's credentials or
+// token: 401, or 400 with OAuth error invalid_grant (disabled user, revoked
+// or expired refresh token). Other 4xx (e.g. unauthorized_client from a wrong
+// client secret) are configuration problems and stay upstream errors.
+func isBadGrant(err error) bool {
+	var ae *gocloak.APIError
+	if !errors.As(err, &ae) {
+		return false
+	}
+	return ae.Code == http.StatusUnauthorized ||
+		(ae.Code == http.StatusBadRequest && strings.Contains(ae.Message, "invalid_grant"))
 }
 
 func apiCode(err error) int {
@@ -71,7 +85,7 @@ func toTokens(j *gocloak.JWT) *Tokens {
 func (g *gocloakClient) Login(ctx context.Context, username, password string) (*Tokens, error) {
 	j, err := g.gc.Login(ctx, g.cfg.ClientID, g.cfg.Secret, g.cfg.Realm, username, password)
 	if err != nil {
-		if code := apiCode(err); code == http.StatusUnauthorized || code == http.StatusBadRequest {
+		if isBadGrant(err) {
 			return nil, apperr.ErrUnauthorized
 		}
 		return nil, upstream(err)
@@ -82,7 +96,7 @@ func (g *gocloakClient) Login(ctx context.Context, username, password string) (*
 func (g *gocloakClient) Refresh(ctx context.Context, refreshToken string) (*Tokens, error) {
 	j, err := g.gc.RefreshToken(ctx, refreshToken, g.cfg.ClientID, g.cfg.Secret, g.cfg.Realm)
 	if err != nil {
-		if code := apiCode(err); code == http.StatusUnauthorized || code == http.StatusBadRequest {
+		if isBadGrant(err) {
 			return nil, apperr.ErrUnauthorized
 		}
 		return nil, upstream(err)
@@ -112,6 +126,9 @@ func (g *gocloakClient) UserInfo(ctx context.Context, accessToken string) (*User
 			return nil, apperr.ErrUnauthorized
 		}
 		return nil, upstream(err)
+	}
+	if ui.Sub == nil || *ui.Sub == "" {
+		return nil, apperr.Wrap(apperr.ErrKeycloakUpstream, "keycloak error", errors.New("userinfo without sub"))
 	}
 	return &UserInfo{
 		Sub:               str(ui.Sub),
@@ -145,8 +162,11 @@ func (g *gocloakClient) Register(ctx context.Context, email, password, firstName
 		},
 	})
 	if err != nil {
-		if apiCode(err) == http.StatusConflict {
+		switch apiCode(err) {
+		case http.StatusConflict:
 			return "", apperr.ErrConflict
+		case http.StatusBadRequest: // e.g. the realm's password policy rejected it
+			return "", apperr.Validation("registration rejected by the identity provider (check the password policy)")
 		}
 		return "", upstream(err)
 	}

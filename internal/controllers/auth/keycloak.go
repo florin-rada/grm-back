@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 
 	"github.com/florin-rada/grm-back/internal/apperr"
@@ -74,15 +73,11 @@ func (k *KeycloakController) login(c *gin.Context) {
 		httpapi.Fail(c, err)
 		return
 	}
-	if err := startSession(c, usr.ID, "keycloak"); err != nil {
-		httpapi.Fail(c, err)
-		return
-	}
-	s := sessions.Default(c)
-	s.Set(sessKCAccess, tok.AccessToken)
-	s.Set(sessKCRefresh, tok.RefreshToken)
-	s.Set(sessKCChecked, time.Now().Unix())
-	if err := s.Save(); err != nil {
+	if err := startSessionWith(c, usr.ID, "keycloak", map[string]any{
+		sessKCAccess:  tok.AccessToken,
+		sessKCRefresh: tok.RefreshToken,
+		sessKCChecked: time.Now().Unix(),
+	}); err != nil {
 		httpapi.Fail(c, err)
 		return
 	}
