@@ -411,3 +411,11 @@ func clearSyncUser(tx *gorm.DB, teamID, userID uint64) error {
 	}
 	return tx.Exec("UPDATE runners SET sync_user_id = NULL WHERE id IN ?", toClear).Error
 }
+
+// InTx implements store.InTx.
+func (r *Repository) InTx(ctx context.Context, tx *gorm.DB, fn func(tx *gorm.DB) error) error {
+	if tx != nil {
+		return fn(tx)
+	}
+	return database.WithTxRetry(ctx, r.db, fn)
+}

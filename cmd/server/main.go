@@ -26,6 +26,7 @@ import (
 	"github.com/florin-rada/grm-back/internal/httpapi"
 	"github.com/florin-rada/grm-back/internal/services/access"
 	"github.com/florin-rada/grm-back/internal/services/credentials"
+	"github.com/florin-rada/grm-back/internal/services/offers"
 	teamssvc "github.com/florin-rada/grm-back/internal/services/teams"
 	trackingsvc "github.com/florin-rada/grm-back/internal/services/tracking"
 	"github.com/florin-rada/grm-back/internal/services/users"
@@ -93,7 +94,7 @@ func run() error {
 		authctl.NewGitLabController(cfg.GitLab, oauthCfg, usersSvc, credsRepo, factory),
 		mectl.New(credsRepo, factory, cfg.GitLab.AllowedInstances),
 		trackingctl.New(trackingsvc.NewRepository(publicDB)),
-		teamsctl.New(teamssvc.NewService(teamssvc.NewRepository(publicDB), accessSvc), accessSvc),
+		teamsctl.New(teamssvc.NewService(teamssvc.NewRepository(publicDB), accessSvc, offers.NewRepository(publicDB)), accessSvc),
 	}
 	registrars = append(registrars, authctl.KeycloakRegistrars(cfg.Keycloak, kc, usersSvc)...)
 

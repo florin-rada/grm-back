@@ -14,12 +14,13 @@ import (
 	"github.com/florin-rada/grm-back/internal/models/runner"
 	"github.com/florin-rada/grm-back/internal/models/team"
 	"github.com/florin-rada/grm-back/internal/services/access"
+	"github.com/florin-rada/grm-back/internal/services/offers"
 	"github.com/florin-rada/grm-back/internal/services/teams"
 	"github.com/florin-rada/grm-back/internal/testutil"
 )
 
 func newSvc(db *gorm.DB) *teams.Service {
-	return teams.NewService(teams.NewRepository(db), access.NewService(access.NewRepository(db)))
+	return teams.NewService(teams.NewRepository(db), access.NewService(access.NewRepository(db)), offers.NewRepository(db))
 }
 
 func TestAddMember_ByEmail(t *testing.T) {

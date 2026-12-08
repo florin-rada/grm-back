@@ -14,7 +14,7 @@ import (
 
 // Validation runs before any store access, so nil collaborators are safe.
 func TestService_ValidatesNameAndDescription(t *testing.T) {
-	s := teams.NewService(nil, nil)
+	s := teams.NewService(nil, nil, nil)
 	ctx := context.Background()
 	for _, name := range []string{"", "   ", strings.Repeat("é", 101)} {
 		_, err := s.Create(ctx, 1, name, "")
@@ -27,7 +27,7 @@ func TestService_ValidatesNameAndDescription(t *testing.T) {
 }
 
 func TestService_MemberRoleValidation(t *testing.T) {
-	s := teams.NewService(nil, nil)
+	s := teams.NewService(nil, nil, nil)
 	ctx := context.Background()
 	for _, r := range []team.Role{team.RoleOwner, "", "root"} {
 		_, err := s.AddMember(ctx, 1, 1, "a@b.c", r)

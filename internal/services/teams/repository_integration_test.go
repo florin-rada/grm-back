@@ -13,6 +13,7 @@ import (
 	"github.com/florin-rada/grm-back/internal/httpapi"
 	"github.com/florin-rada/grm-back/internal/models/team"
 	"github.com/florin-rada/grm-back/internal/services/access"
+	"github.com/florin-rada/grm-back/internal/services/offers"
 	"github.com/florin-rada/grm-back/internal/services/teams"
 	"github.com/florin-rada/grm-back/internal/testutil"
 )
@@ -22,7 +23,7 @@ func TestMain(m *testing.M) { testutil.Main(m) }
 func TestRepository_CreateDuplicateAndMembership(t *testing.T) {
 	db := testutil.NewDB(t)
 	u := testutil.User(t, db.Public)
-	s := teams.NewService(teams.NewRepository(db.Public), access.NewService(access.NewRepository(db.Public)))
+	s := teams.NewService(teams.NewRepository(db.Public), access.NewService(access.NewRepository(db.Public)), offers.NewRepository(db.Public))
 	ctx := context.Background()
 
 	tm, err := s.Create(ctx, u.ID, "A", "")
@@ -40,7 +41,7 @@ func TestRepository_CreateDuplicateAndMembership(t *testing.T) {
 func TestRepository_ListPaginates(t *testing.T) {
 	db := testutil.NewDB(t)
 	u := testutil.User(t, db.Public)
-	s := teams.NewService(teams.NewRepository(db.Public), access.NewService(access.NewRepository(db.Public)))
+	s := teams.NewService(teams.NewRepository(db.Public), access.NewService(access.NewRepository(db.Public)), offers.NewRepository(db.Public))
 	ctx := context.Background()
 	for _, n := range []string{"a", "b", "c"} {
 		_, err := s.Create(ctx, u.ID, n, "")
@@ -56,7 +57,7 @@ func TestRepository_ConcurrentDeleteIsSafe(t *testing.T) {
 	db := testutil.NewDB(t)
 	u := testutil.User(t, db.Public)
 	tm := testutil.Team(t, db.Public, u)
-	s := teams.NewService(teams.NewRepository(db.Public), access.NewService(access.NewRepository(db.Public)))
+	s := teams.NewService(teams.NewRepository(db.Public), access.NewService(access.NewRepository(db.Public)), offers.NewRepository(db.Public))
 
 	var wg sync.WaitGroup
 	errs := make([]error, 2)

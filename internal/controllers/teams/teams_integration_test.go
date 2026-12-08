@@ -27,6 +27,7 @@ import (
 	"github.com/florin-rada/grm-back/internal/models/user"
 	"github.com/florin-rada/grm-back/internal/services/access"
 	"github.com/florin-rada/grm-back/internal/services/credentials"
+	"github.com/florin-rada/grm-back/internal/services/offers"
 	teamssvc "github.com/florin-rada/grm-back/internal/services/teams"
 	"github.com/florin-rada/grm-back/internal/services/users"
 	"github.com/florin-rada/grm-back/internal/testutil"
@@ -62,7 +63,7 @@ func newEnv(t *testing.T) *env {
 		Config: &config.Config{}, Sessions: store, Auth: mw.RequireAuth(),
 		Registrars: []httpapi.RouteRegistrar{
 			auth.NewGitLabController(cfg, oauth, usersSvc, creds, factory),
-			teamsctl.New(teamssvc.NewService(teamssvc.NewRepository(db.Public), acc), acc),
+			teamsctl.New(teamssvc.NewService(teamssvc.NewRepository(db.Public), acc, offers.NewRepository(db.Public)), acc),
 		},
 	})
 	return &env{h: h, db: db.Public}
@@ -215,3 +216,52 @@ func TestTeams_DeleteRemovesOrphanRunnersOnly(t *testing.T) {
 }
 
 func itoa(id uint64) string { return strconv.FormatUint(id, 10) }
+
+func TestTeamRunners_Routes(t *testing.T) {
+	e := newEnv(t)
+	u, stranger := testutil.User(t, e.db), testutil.User(t, e.db)
+	a, b := testutil.Team(t, e.db, u), testutil.Team(t, e.db, u)
+	r := testutil.Runner(t, e.db, u, func(x *runner.Runner) { x.Tags = []string{"docker"} })
+	testutil.Assign(t, e.db, a, r, true)
+	base := "/api/v1/teams/" + itoa(b.ID) + "/runners"
+	one := base + "/" + itoa(r.ID)
+
+	require.Equal(t, http.StatusUnprocessableEntity, e.do(t, u, http.MethodPost, one, `{}`).Code)
+	require.Equal(t, http.StatusNotFound, e.do(t, stranger, http.MethodPost, one, `{"is_shared":true}`).Code)
+	w := e.do(t, u, http.MethodPost, one, `{"is_shared":true}`)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	require.Equal(t, http.StatusConflict, e.do(t, u, http.MethodPost, one, `{"is_shared":true}`).Code)
+
+	w = e.do(t, u, http.MethodGet, base, "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var list []struct {
+		Runner struct {
+			ID   uint64   `json:"id"`
+			Tags []string `json:"tags"`
+		} `json:"runner"`
+		IsShared   bool   `json:"is_shared"`
+		AssignedAt string `json:"assigned_at"`
+	}
+	decode(t, w, &list)
+	require.Len(t, list, 1)
+	require.Equal(t, r.ID, list[0].Runner.ID)
+	require.Equal(t, []string{"docker"}, list[0].Runner.Tags)
+	require.True(t, list[0].IsShared)
+	require.NotEmpty(t, list[0].AssignedAt)
+	require.Equal(t, http.StatusNotFound, e.do(t, stranger, http.MethodGet, base, "").Code)
+
+	require.Equal(t, http.StatusConflict, e.do(t, u, http.MethodPut, one, `{"is_shared":false}`).Code)
+	require.Equal(t, http.StatusOK, e.do(t, u, http.MethodPut, one, `{"is_shared":true}`).Code)
+
+	w = e.do(t, u, http.MethodDelete, one, "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var del struct {
+		RunnerDeleted bool `json:"runner_deleted"`
+	}
+	decode(t, w, &del)
+	require.False(t, del.RunnerDeleted)
+	w = e.do(t, u, http.MethodDelete, "/api/v1/teams/"+itoa(a.ID)+"/runners/"+itoa(r.ID), "")
+	require.Equal(t, http.StatusOK, w.Code)
+	decode(t, w, &del)
+	require.True(t, del.RunnerDeleted)
+}

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"gorm.io/gorm"
+
 	"github.com/florin-rada/grm-back/internal/apperr"
 	"github.com/florin-rada/grm-back/internal/httpapi"
 	"github.com/florin-rada/grm-back/internal/models/team"
@@ -26,17 +28,22 @@ type store interface {
 	AddMember(ctx context.Context, actorID, teamID uint64, email string, role team.Role) (MemberView, error)
 	ChangeRole(ctx context.Context, actorID, teamID, userID uint64, role team.Role) error
 	RemoveMember(ctx context.Context, actorID, teamID, userID uint64) error
+	ListRunners(ctx context.Context, teamID uint64, limit, offset int) ([]TeamRunnerView, int64, error)
+	// InTx runs fn in tx when non-nil (no commit, no retry), else in a new
+	// transaction retried on deadlock.
+	InTx(ctx context.Context, tx *gorm.DB, fn func(tx *gorm.DB) error) error
 }
 
 // Service implements team CRUD. Every method enforces the caller's role itself.
 type Service struct {
 	repo   store
 	access *access.Service
+	offers OfferLookup
 }
 
 // NewService returns a Service.
-func NewService(repo store, acc *access.Service) *Service {
-	return &Service{repo: repo, access: acc}
+func NewService(repo store, acc *access.Service, offers OfferLookup) *Service {
+	return &Service{repo: repo, access: acc, offers: offers}
 }
 
 func validate(name, description string) (string, string, error) {
