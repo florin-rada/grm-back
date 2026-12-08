@@ -82,6 +82,17 @@ func (s *Scheduler) Add(t Task) error {
 	return nil
 }
 
+// Names returns the registered task names in registration order.
+func (s *Scheduler) Names() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	names := make([]string, 0, len(s.order))
+	for _, e := range s.order {
+		names = append(names, e.task.Name)
+	}
+	return names
+}
+
 // Start runs every interval task once immediately and then on its ticker, and
 // triggers After tasks when their predecessor completes. It blocks until ctx is
 // done, then stops the tickers and waits up to the shutdown timeout (30s) for

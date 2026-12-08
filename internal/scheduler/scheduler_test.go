@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -244,4 +245,24 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.w.Write(p)
+}
+
+func TestScheduler_Names_InRegistrationOrder(t *testing.T) {
+	s := New(quiet())
+	run := func(context.Context) error { return nil }
+	if got := s.Names(); len(got) != 0 {
+		t.Fatalf("Names on empty scheduler = %v, want none", got)
+	}
+	for _, name := range []string{"sync", "insights", "alerts"} {
+		if err := s.Add(Task{Name: name, Interval: time.Hour, Run: run}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Add(Task{Name: "sync", Interval: time.Hour, Run: run}); err == nil {
+		t.Fatal("duplicate Add should fail")
+	}
+	want := []string{"sync", "insights", "alerts"}
+	if got := s.Names(); !slices.Equal(got, want) {
+		t.Fatalf("Names = %v, want %v", got, want)
+	}
 }
