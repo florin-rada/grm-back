@@ -322,7 +322,12 @@ func (r *Repository) ChangeRole(ctx context.Context, actorID, teamID, userID uin
 		if target.Role == team.RoleOwner {
 			return conflict("the owner's role changes only by transferring ownership")
 		}
-		// Neither the target nor the new role is owner, so an admin may act.
+		// Changing another admin's role needs the owner; otherwise an admin
+		// could demote a fellow admin and then remove them. Admins may still
+		// step down themselves and promote members.
+		if target.Role == team.RoleAdmin && userID != actorID && actorRole != team.RoleOwner {
+			return apperr.Wrap(apperr.ErrForbidden, "only the owner can change another admin's role", nil)
+		}
 		return tx.Model(&team.Member{}).Where("team_id = ? AND user_id = ?", teamID, userID).
 			Update("role", role).Error
 	})
@@ -331,7 +336,10 @@ func (r *Repository) ChangeRole(ctx context.Context, actorID, teamID, userID uin
 // RemoveMember deletes a membership and clears the sync user of runners that
 // no longer have a team the user belongs to.
 func (r *Repository) RemoveMember(ctx context.Context, actorID, teamID, userID uint64) error {
-	return database.WithTx(ctx, r.db, func(tx *gorm.DB) error {
+	// Removing the same user from two teams that share a runner at the same
+	// time can deadlock in clearSyncUser (runner row vs. the other team's
+	// member row). InnoDB rolls one back; retrying re-reads committed state.
+	return database.WithTxRetry(ctx, r.db, func(tx *gorm.DB) error {
 		t, actorRole, err := lockTeamAs(tx, actorID, teamID, team.RoleMember)
 		if err != nil {
 			return err

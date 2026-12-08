@@ -166,3 +166,23 @@ func TestRemoveMember_ClearsSyncUser(t *testing.T) {
 }
 
 func httpPage(page, per int) httpapi.Page { return httpapi.Page{Page: page, PerPage: per} }
+
+// An admin must not demote a fellow admin (they could then remove them);
+// stepping down themselves and the owner doing it are allowed.
+func TestChangeRole_AdminCannotDemoteOtherAdmin403(t *testing.T) {
+	db := testutil.NewDB(t).Public
+	owner, a, b := testutil.User(t, db), testutil.User(t, db), testutil.User(t, db)
+	tm := testutil.Team(t, db, owner)
+	testutil.Member(t, db, tm, a, team.RoleAdmin)
+	testutil.Member(t, db, tm, b, team.RoleAdmin)
+	s := newSvc(db)
+	ctx := context.Background()
+
+	require.ErrorIs(t, s.ChangeRole(ctx, a.ID, tm.ID, b.ID, team.RoleMember), apperr.ErrForbidden)
+	var still team.Member
+	require.NoError(t, db.Where("team_id = ? AND user_id = ?", tm.ID, b.ID).First(&still).Error)
+	require.Equal(t, team.RoleAdmin, still.Role)
+
+	require.NoError(t, s.ChangeRole(ctx, a.ID, tm.ID, a.ID, team.RoleMember))     // self step-down
+	require.NoError(t, s.ChangeRole(ctx, owner.ID, tm.ID, b.ID, team.RoleMember)) // owner may
+}
