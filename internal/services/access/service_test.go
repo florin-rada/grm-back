@@ -94,3 +94,39 @@ func TestRequireTeamRole_NotMemberIs404(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, w.Code)
 	require.False(t, ran)
 }
+
+func runMW(t *testing.T, store fakeStore, min team.Role, path string) (int, bool, team.Role) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	ran := false
+	var seen team.Role
+	r := gin.New()
+	r.Use(func(c *gin.Context) { httpapi.SetCurrentUser(c, &user.User{ID: 9}) })
+	r.GET("/teams/:id", access.RequireTeamRole(access.NewService(store), min, "id"), func(c *gin.Context) {
+		ran = true
+		seen = access.TeamRoleFrom(c)
+		c.Status(http.StatusOK)
+	})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+	return w.Code, ran, seen
+}
+
+func TestRequireTeamRole_BadID422(t *testing.T) {
+	code, ran, _ := runMW(t, fakeStore{teamRole: team.RoleOwner, teamFound: true}, team.RoleMember, "/teams/abc")
+	require.Equal(t, http.StatusUnprocessableEntity, code)
+	require.False(t, ran)
+}
+
+func TestRequireTeamRole_RoleTooLow403(t *testing.T) {
+	code, ran, _ := runMW(t, fakeStore{teamRole: team.RoleMember, teamFound: true}, team.RoleAdmin, "/teams/5")
+	require.Equal(t, http.StatusForbidden, code)
+	require.False(t, ran)
+}
+
+func TestRequireTeamRole_SuccessSetsRole(t *testing.T) {
+	code, ran, seen := runMW(t, fakeStore{teamRole: team.RoleAdmin, teamFound: true}, team.RoleMember, "/teams/5")
+	require.Equal(t, http.StatusOK, code)
+	require.True(t, ran)
+	require.Equal(t, team.RoleAdmin, seen)
+}

@@ -3,7 +3,6 @@ package access
 import (
 	"github.com/gin-gonic/gin"
 
-	"github.com/florin-rada/grm-back/internal/apperr"
 	"github.com/florin-rada/grm-back/internal/httpapi"
 	"github.com/florin-rada/grm-back/internal/models/team"
 )
@@ -24,18 +23,12 @@ func RequireTeamRole(s *Service, min team.Role, param string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		teamID, err := httpapi.ParseID(c, param)
 		if err != nil {
-			httpapi.Fail(c, err)
-			c.Abort()
+			httpapi.Fail(c, err) // aborts
 			return
 		}
-		userID := httpapi.UserID(c)
-		role, err := s.Role(c.Request.Context(), userID, teamID)
-		if err == nil && !role.AtLeast(min) {
-			err = apperr.Wrap(apperr.ErrForbidden, "insufficient team role", nil)
-		}
+		role, err := s.RequireRole(c.Request.Context(), httpapi.UserID(c), teamID, min)
 		if err != nil {
-			httpapi.Fail(c, err)
-			c.Abort()
+			httpapi.Fail(c, err) // aborts
 			return
 		}
 		c.Set(TeamRoleKey, role)

@@ -35,14 +35,20 @@ func (s *Service) Role(ctx context.Context, userID, teamID uint64) (team.Role, e
 
 // Require checks the user has at least min in the team.
 func (s *Service) Require(ctx context.Context, userID, teamID uint64, min team.Role) error {
+	_, err := s.RequireRole(ctx, userID, teamID, min)
+	return err
+}
+
+// RequireRole is Require that also returns the caller's role.
+func (s *Service) RequireRole(ctx context.Context, userID, teamID uint64, min team.Role) (team.Role, error) {
 	role, err := s.Role(ctx, userID, teamID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !role.AtLeast(min) {
-		return apperr.Wrap(apperr.ErrForbidden, "insufficient team role", nil)
+		return "", apperr.Wrap(apperr.ErrForbidden, "insufficient team role", nil)
 	}
-	return nil
+	return role, nil
 }
 
 // RequireRunner checks the user has at least min in any team the runner is
