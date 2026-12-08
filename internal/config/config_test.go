@@ -356,3 +356,53 @@ func TestLoadFrom_CostOverridesAndValidation(t *testing.T) {
 		t.Errorf("non-decimal baseline: error = %v", err)
 	}
 }
+
+func TestLoadFrom_InsightsDefaults(t *testing.T) {
+	cfg, err := LoadFrom(validEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Insights{
+		Interval: 15 * time.Minute, Window: 168 * time.Hour, IdleAfter: 24 * time.Hour,
+		ZombieAfter: 24 * time.Hour, UnderutilizedMinJobs: 5, FailureMinJobs: 10,
+		FailureRatePct: 25, CostSpikePct: 50, ManualResolveSnooze: 24 * time.Hour,
+	}
+	if cfg.Insights != want {
+		t.Errorf("Insights = %+v, want %+v", cfg.Insights, want)
+	}
+}
+
+func TestLoadFrom_InsightsOverridesAndValidation(t *testing.T) {
+	env := validEnv()
+	env["INSIGHTS_IDLE_AFTER"] = "12h"
+	env["INSIGHTS_FAILURE_RATE_PCT"] = "33.5"
+	env["INSIGHTS_FAILURE_MIN_JOBS"] = "20"
+	cfg, err := LoadFrom(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Insights.IdleAfter != 12*time.Hour || cfg.Insights.FailureRatePct != 33.5 || cfg.Insights.FailureMinJobs != 20 {
+		t.Errorf("overrides not applied: %+v", cfg.Insights)
+	}
+
+	for _, c := range [][2]string{
+		{"INSIGHTS_INTERVAL", "0s"},
+		{"INSIGHTS_WINDOW", "0s"},
+		{"INSIGHTS_IDLE_AFTER", "-1h"},
+		{"INSIGHTS_ZOMBIE_AFTER", "0s"},
+		{"INSIGHTS_UNDERUTILIZED_MIN_JOBS", "0"},
+		{"INSIGHTS_FAILURE_MIN_JOBS", "0"},
+		{"INSIGHTS_FAILURE_RATE_PCT", "0"},
+		{"INSIGHTS_FAILURE_RATE_PCT", "NaN"},
+		{"INSIGHTS_COST_SPIKE_PCT", "-5"},
+		{"INSIGHTS_COST_SPIKE_PCT", "+Inf"},
+		{"INSIGHTS_MANUAL_RESOLVE_SNOOZE", "0s"},
+	} {
+		name, bad := c[0], c[1]
+		env := validEnv()
+		env[name] = bad
+		if _, err := LoadFrom(env); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s=%s: error = %v, want one naming %s", name, bad, err, name)
+		}
+	}
+}

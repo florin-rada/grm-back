@@ -30,6 +30,20 @@ type Config struct {
 	GitLab    GitLab   `envPrefix:"GITLAB_"`
 	Sync      Sync     `envPrefix:"SYNC_"`
 	Cost      Cost     `envPrefix:"COST_"`
+	Insights  Insights `envPrefix:"INSIGHTS_"`
+}
+
+// Insights configures runner insight detection (see docs/adr/0011-insights-and-alerts.md).
+type Insights struct {
+	Interval             time.Duration `env:"INTERVAL" envDefault:"15m"`
+	Window               time.Duration `env:"WINDOW" envDefault:"168h"`
+	IdleAfter            time.Duration `env:"IDLE_AFTER" envDefault:"24h"`
+	ZombieAfter          time.Duration `env:"ZOMBIE_AFTER" envDefault:"24h"`
+	UnderutilizedMinJobs int           `env:"UNDERUTILIZED_MIN_JOBS" envDefault:"5"`
+	FailureMinJobs       int           `env:"FAILURE_MIN_JOBS" envDefault:"10"`
+	FailureRatePct       float64       `env:"FAILURE_RATE_PCT" envDefault:"25"`
+	CostSpikePct         float64       `env:"COST_SPIKE_PCT" envDefault:"50"`
+	ManualResolveSnooze  time.Duration `env:"MANUAL_RESOLVE_SNOOZE" envDefault:"24h"`
 }
 
 // Cost configures cost anomaly detection (see docs/adr/0010-cost-model-and-calculation.md).
@@ -240,8 +254,31 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("COST_ANOMALY_BASELINE_DAYS must be greater than 0"))
 	}
 
+	insightChecks := []struct {
+		name string
+		ok   bool
+	}{
+		{"INSIGHTS_INTERVAL", c.Insights.Interval > 0},
+		{"INSIGHTS_WINDOW", c.Insights.Window > 0},
+		{"INSIGHTS_IDLE_AFTER", c.Insights.IdleAfter > 0},
+		{"INSIGHTS_ZOMBIE_AFTER", c.Insights.ZombieAfter > 0},
+		{"INSIGHTS_UNDERUTILIZED_MIN_JOBS", c.Insights.UnderutilizedMinJobs > 0},
+		{"INSIGHTS_FAILURE_MIN_JOBS", c.Insights.FailureMinJobs > 0},
+		{"INSIGHTS_FAILURE_RATE_PCT", positiveFinite(c.Insights.FailureRatePct)},
+		{"INSIGHTS_COST_SPIKE_PCT", positiveFinite(c.Insights.CostSpikePct)},
+		{"INSIGHTS_MANUAL_RESOLVE_SNOOZE", c.Insights.ManualResolveSnooze > 0},
+	}
+	for _, ic := range insightChecks {
+		if !ic.ok {
+			errs = append(errs, fmt.Errorf("%s must be greater than 0", ic.name))
+		}
+	}
+
 	return errors.Join(errs...)
 }
+
+// positiveFinite reports whether f is > 0 and neither NaN nor Inf.
+func positiveFinite(f float64) bool { return f > 0 && !math.IsInf(f, 0) }
 
 // trimNonEmpty returns the values with surrounding whitespace removed, dropping
 // entries that are empty after trimming.
