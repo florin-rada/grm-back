@@ -84,6 +84,14 @@ func ParseSearchArgs(c *gin.Context) (job.SearchArgs, error) {
 	default:
 		return a, apperr.Validation("order must be asc or desc")
 	}
+	for _, r := range []struct {
+		name     string
+		from, to *time.Time
+	}{{"created", a.CreatedFrom, a.CreatedTo}, {"started", a.StartedFrom, a.StartedTo}, {"finished", a.FinishedFrom, a.FinishedTo}} {
+		if r.from != nil && r.to != nil && !r.from.Before(*r.to) {
+			return a, apperr.Validation(r.name + "_from must be before " + r.name + "_to")
+		}
+	}
 	return a, nil
 }
 

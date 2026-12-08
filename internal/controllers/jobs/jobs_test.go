@@ -31,7 +31,8 @@ func TestParseSearchArgs(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "desc", a.Order)
 
-	for _, bad := range []string{"order=up", "pipeline_id=0", "project_id=x", "started_to=yesterday"} {
+	for _, bad := range []string{"order=up", "pipeline_id=0", "project_id=x", "started_to=yesterday",
+		"created_from=2026-12-02T00:00:00Z&created_to=2026-12-01T00:00:00Z", "finished_from=2026-12-01T00:00:00Z&finished_to=2026-12-01T00:00:00Z"} {
 		_, err = jobsctl.ParseSearchArgs(ctx(bad))
 		require.Error(t, err, bad)
 	}
