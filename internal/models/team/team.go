@@ -44,13 +44,13 @@ func ParseRole(s string) (Role, error) {
 
 // Team is a row of the teams table.
 type Team struct {
-	ID          uint64 `gorm:"primaryKey"`
-	Name        string
-	Description string
-	OwnerID     uint64
-	IsPersonal  bool
-	CreatedAt   time.Time `gorm:"precision:3"`
-	UpdatedAt   time.Time `gorm:"precision:3"`
+	ID          uint64    `gorm:"primaryKey" json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	OwnerID     uint64    `json:"owner_id"`
+	IsPersonal  bool      `json:"is_personal"`
+	CreatedAt   time.Time `gorm:"precision:3" json:"created_at"`
+	UpdatedAt   time.Time `gorm:"precision:3" json:"updated_at"`
 }
 
 func (Team) TableName() string { return "teams" }

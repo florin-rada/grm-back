@@ -18,12 +18,15 @@ import (
 	"github.com/florin-rada/grm-back/internal/config"
 	authctl "github.com/florin-rada/grm-back/internal/controllers/auth"
 	mectl "github.com/florin-rada/grm-back/internal/controllers/me"
+	teamsctl "github.com/florin-rada/grm-back/internal/controllers/teams"
 	trackingctl "github.com/florin-rada/grm-back/internal/controllers/tracking"
 	"github.com/florin-rada/grm-back/internal/crypto"
 	"github.com/florin-rada/grm-back/internal/database"
 	"github.com/florin-rada/grm-back/internal/gitlabx"
 	"github.com/florin-rada/grm-back/internal/httpapi"
+	"github.com/florin-rada/grm-back/internal/services/access"
 	"github.com/florin-rada/grm-back/internal/services/credentials"
+	teamssvc "github.com/florin-rada/grm-back/internal/services/teams"
 	trackingsvc "github.com/florin-rada/grm-back/internal/services/tracking"
 	"github.com/florin-rada/grm-back/internal/services/users"
 )
@@ -85,10 +88,12 @@ func run() error {
 	}
 	mw := authctl.NewMiddleware(usersSvc, kc, cfg.Session, time.Now)
 
+	accessSvc := access.NewService(access.NewRepository(publicDB))
 	registrars := []httpapi.RouteRegistrar{
 		authctl.NewGitLabController(cfg.GitLab, oauthCfg, usersSvc, credsRepo, factory),
 		mectl.New(credsRepo, factory, cfg.GitLab.AllowedInstances),
 		trackingctl.New(trackingsvc.NewRepository(publicDB)),
+		teamsctl.New(teamssvc.NewService(teamssvc.NewRepository(publicDB), accessSvc), accessSvc),
 	}
 	registrars = append(registrars, authctl.KeycloakRegistrars(cfg.Keycloak, kc, usersSvc)...)
 
