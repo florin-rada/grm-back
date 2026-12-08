@@ -15,9 +15,25 @@ The backends role is to handle the interactions between the user and the gitlab 
 
 [Gorm ORM](gorm.io/gorm) - used for interacting with the mysql database
 
-## Build instructions for local development
+## Build, migrate and run
 
-After cloning the repo, at the root, call "go mod tidy" to download all the dependencies than call "go build -o bin/server/main.exe cmd/server/main.go" to build the server and "go build -o bin/synchronizer/main.exe cmd/synchronizer/main.go"
+Configuration comes from environment variables only (see `.env.example` and `docs/adr/0003-configuration-from-environment.md`). Copy `.env.example` to `.env`, fill it in and export it into the environment.
+
+```
+go mod tidy
+go build -o bin/server ./cmd/server
+go build -o bin/synchronizer ./cmd/synchronizer
+go build -o bin/migrate ./cmd/migrate
+
+bin/migrate up                      # apply schema migrations to both databases
+bin/migrate -db public version      # show the applied version
+bin/migrate admin grant <email>     # make a user an admin
+
+bin/server                          # refuses to start if the schema version is not the expected one
+bin/synchronizer
+```
+
+Both binaries check the schema version at startup, so run `migrate up` first. Architecture decisions are recorded in [docs/adr](docs/adr).
 
 ## Api endpoints
 

@@ -1,52 +1,59 @@
+// Package tracking exposes the public landing page tracking endpoint.
 package tracking
 
 import (
-	"fmt"
-
-	trackingModel "github.com/florin-rada/grm-back/internal/models/tracking"
+	"context"
+	"net/http"
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"gorm.io/gorm"
+
+	"github.com/florin-rada/grm-back/internal/httpapi"
+	"github.com/florin-rada/grm-back/internal/models/tracking"
 )
 
-type TrackingController struct {
-	db *gorm.DB
-	tr *trackingModel.TrackingRepository
+// Store records tracking events.
+type Store interface {
+	AddEvent(ctx context.Context, uuid string, action tracking.EventType, target, referrer string) error
 }
 
-func NewTrackingController(db *gorm.DB) *TrackingController {
-	return &TrackingController{
-		db: db,
-		tr: trackingModel.NewTrackingRepository(db),
-	}
+type Controller struct{ store Store }
+
+func New(store Store) *Controller { return &Controller{store: store} }
+
+// Register implements httpapi.RouteRegistrar.
+func (tc *Controller) Register(public, _ *gin.RouterGroup) {
+	public.POST("/tracking", tc.addEvent)
 }
 
-func (tc TrackingController) AddEvent(ctx *gin.Context) {
-	sess := sessions.Default(ctx)
-	args := struct {
-		Action   string `json:"action"`
-		Target   string `json:"target"`
-		Referrer string `json:"referrer"`
-	}{}
-	err := ctx.BindJSON(&args)
-	if err != nil {
-		fmt.Printf("Error, invalid arguments received for AddEvent: %s", err.Error())
-		return
-	}
-	var UUID string
-	uuidI := sess.Get("UUID")
-	if uuidI == nil {
-		UUID = uuid.New().String()
-		sess.Set("UUID", UUID)
-		sess.Save()
-	} else {
-		UUID = uuidI.(string)
-	}
-	err = tc.tr.AddEvent(UUID, trackingModel.EventType(args.Action), args.Target, args.Referrer)
-	if err != nil {
-		fmt.Printf("Error adding event to database: %s", err.Error())
-		return
-	}
+type eventBody struct {
+	Action   string `json:"action" binding:"required,oneof=visit call_to_action leave register"`
+	Target   string `json:"target" binding:"max=1000"`
+	Referrer string `json:"referrer" binding:"max=1000"`
 }
+
+func (tc *Controller) addEvent(c *gin.Context) {
+	var body eventBody
+	if err := c.ShouldBindJSON(&body); err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	sess := sessions.Default(c)
+	id, _ := sess.Get("UUID").(string)
+	if id == "" {
+		id = uuid.NewString()
+		sess.Set("UUID", id)
+		if err := sess.Save(); err != nil {
+			httpapi.Fail(c, err)
+			return
+		}
+	}
+	if err := tc.store.AddEvent(c.Request.Context(), id, tracking.EventType(body.Action), body.Target, body.Referrer); err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	httpapi.OK(c, http.StatusNoContent, nil)
+}
+
+var _ httpapi.RouteRegistrar = (*Controller)(nil)
