@@ -60,7 +60,7 @@ func (r *Repository) CreateWithPersonalTeam(ctx context.Context, u *user.User) (
 		if err := tx.Create(u).Error; err != nil {
 			return err
 		}
-		tm = team.Team{Name: u.Username + " (personal)", IsPersonal: true, OwnerID: u.ID}
+		tm = team.Team{Name: personalTeamName(u.Username), IsPersonal: true, OwnerID: u.ID}
 		if err := tx.Create(&tm).Error; err != nil {
 			return err
 		}
@@ -76,4 +76,18 @@ func (r *Repository) CreateWithPersonalTeam(ctx context.Context, u *user.User) (
 func IsDuplicateKey(err error) bool {
 	var me *mysql.MySQLError
 	return errors.As(err, &me) && me.Number == 1062
+}
+
+// teamNameMax is the length of teams.name (VARCHAR(100), counted in characters).
+const teamNameMax = 100
+
+// personalTeamName is "<username> (personal)", with the username cut on a rune
+// boundary so the name fits teams.name (usernames may be up to 255 chars).
+func personalTeamName(username string) string {
+	const suffix = " (personal)"
+	r := []rune(username)
+	if max := teamNameMax - len(suffix); len(r) > max {
+		r = r[:max]
+	}
+	return string(r) + suffix
 }

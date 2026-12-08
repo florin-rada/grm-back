@@ -3,7 +3,9 @@ package users
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
@@ -206,4 +208,42 @@ func TestResolveLogin_Keycloak(t *testing.T) {
 func TestResolveLogin_EmptyEmailIsValidationError(t *testing.T) {
 	_, err := NewService(newFake()).ResolveLogin(context.Background(), ExternalIdentity{Provider: "gitlab", GitlabUserID: 1})
 	require.ErrorIs(t, err, apperr.ErrValidation)
+}
+
+// A verified email must not re-link an account that already belongs to a
+// different identity of the same provider (would hijack the link).
+func TestResolveLogin_EmailLinkedToOtherProviderIdentity_Conflict(t *testing.T) {
+	cases := map[string]struct {
+		existing *user.User
+		id       ExternalIdentity
+	}{
+		"gitlab": {
+			existing: &user.User{ID: 7, Email: "a@x.com", GitlabUserID: ptr(int64(99))},
+			id:       gitlabIdentity(),
+		},
+		"keycloak": {
+			existing: &user.User{ID: 7, Email: "a@x.com", KeycloakSub: ptr("other-sub")},
+			id: ExternalIdentity{Provider: "keycloak", KeycloakSub: "sub-1", Email: "a@x.com",
+				EmailVerified: true, Username: "alice"},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFake()
+			f.byEmail["a@x.com"] = tc.existing
+			_, err := NewService(f).ResolveLogin(context.Background(), tc.id)
+			require.ErrorIs(t, err, apperr.ErrConflict)
+			require.Empty(t, f.updated)
+			require.Empty(t, f.created)
+		})
+	}
+}
+
+func TestPersonalTeamName_FitsColumn(t *testing.T) {
+	long := strings.Repeat("é", 300)
+	name := personalTeamName(long)
+	require.LessOrEqual(t, utf8.RuneCountInString(name), 100)
+	require.True(t, strings.HasSuffix(name, " (personal)"))
+	require.True(t, utf8.ValidString(name))
+	require.Equal(t, "bob (personal)", personalTeamName("bob"))
 }
