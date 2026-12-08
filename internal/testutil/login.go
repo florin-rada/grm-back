@@ -3,6 +3,7 @@
 package testutil
 
 import (
+	"github.com/florin-rada/grm-back/internal/httpapi"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -21,10 +22,10 @@ func LoginAs(t *testing.T, h http.Handler, userID uint64) *http.Cookie {
 	h.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNoContent, w.Code, "testauth login route (build with -tags testauth)")
 	for _, c := range w.Result().Cookies() {
-		if c.Name == "GILMO_SESSION" {
+		if c.Name == httpapi.SessionName {
 			return c
 		}
 	}
-	require.FailNow(t, "no GILMO_SESSION cookie in login response")
+	require.FailNow(t, "no "+httpapi.SessionName+" cookie in login response")
 	return nil
 }

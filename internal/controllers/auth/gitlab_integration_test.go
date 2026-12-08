@@ -177,3 +177,19 @@ func TestGitLabCallback_UnverifiedEmailConflict(t *testing.T) {
 	require.Equal(t, "email_conflict", loginError(t, w))
 	require.EqualValues(t, 1, e.countUsers(t))
 }
+
+// State is single-use: the session returned by a completed callback no longer
+// holds it, so replaying the same state with that session is rejected.
+func TestGitLabCallback_StateReplayRejected(t *testing.T) {
+	e := newEnv(t)
+	now := time.Now()
+	e.fake.SetUser(gl.User{ID: 77, Username: "alice", Email: "alice@example.com", ConfirmedAt: &now})
+	state, c := e.startLogin(t)
+	w := e.get("/api/v1/auth/gitlab/callback?code=x&state="+url.QueryEscape(state), c)
+	require.Equal(t, postLogin, w.Header().Get("Location"))
+	after := sessionCookie(w)
+	require.NotNil(t, after)
+
+	w = e.get("/api/v1/auth/gitlab/callback?code=x&state="+url.QueryEscape(state), after)
+	require.Equal(t, "invalid_state", loginError(t, w))
+}
