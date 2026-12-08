@@ -113,6 +113,14 @@ func (m CostModel) Validate() error {
 	default:
 		errs = append(errs, fmt.Errorf("unknown type %q", m.Type))
 	}
+	// DECIMAL(18,6): at most 6 decimals and 12 integer digits, so what is
+	// stored is exactly what was accepted.
+	if !m.Rate.Equal(m.Rate.Truncate(6)) {
+		errs = append(errs, errors.New("rate must have at most 6 decimal places"))
+	}
+	if m.Rate.GreaterThanOrEqual(decimal.New(1, 12)) {
+		errs = append(errs, errors.New("rate must be less than 1000000000000"))
+	}
 	if m.Rate.IsNegative() {
 		errs = append(errs, errors.New("rate must be >= 0"))
 	}

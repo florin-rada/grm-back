@@ -69,9 +69,15 @@ func (r *ModelsRepository) RunnerAssigned(ctx context.Context, teamID, runnerID 
 
 // List returns the global models and the models of teamIDs, filtered by typ,
 // ordered by id.
-func (r *ModelsRepository) List(ctx context.Context, teamIDs []uint64, typ *costmodel.Type, p httpapi.Page) ([]costmodel.CostModel, int64, error) {
+// List returns the global models and the models of teamIDs. With onlyTeam set
+// it returns just that team's models (no globals).
+func (r *ModelsRepository) List(ctx context.Context, teamIDs []uint64, onlyTeam *uint64, typ *costmodel.Type, p httpapi.Page) ([]costmodel.CostModel, int64, error) {
 	q := r.db.WithContext(ctx).Model(&costmodel.CostModel{})
-	q = scopeTeams(q, teamIDs)
+	if onlyTeam != nil {
+		q = q.Where("team_id = ?", *onlyTeam)
+	} else {
+		q = scopeTeams(q, teamIDs)
+	}
 	if typ != nil {
 		q = q.Where("type = ?", string(*typ))
 	}

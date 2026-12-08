@@ -100,3 +100,16 @@ func TestCostModel_JSON(t *testing.T) {
 	require.EqualValues(t, 3, got["created_by"])
 	require.NotContains(t, got, "scope_key")
 }
+
+func TestCostModel_Validate_RatePrecision(t *testing.T) {
+	ok := CostModel{Type: TypeGlobal, Currency: "USD", Rate: decimal.RequireFromString("0.123456")}
+	if err := ok.Validate(); err != nil {
+		t.Fatalf("6 decimals rejected: %v", err)
+	}
+	for _, r := range []string{"0.1234567", "1000000000000"} {
+		m := CostModel{Type: TypeGlobal, Currency: "USD", Rate: decimal.RequireFromString(r)}
+		if m.Validate() == nil {
+			t.Errorf("rate %s accepted", r)
+		}
+	}
+}

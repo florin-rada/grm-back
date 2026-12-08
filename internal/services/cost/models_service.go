@@ -102,9 +102,8 @@ func (s *ModelsService) List(ctx context.Context, actorID uint64, teamID *uint64
 		if !slices.Contains(teams, *teamID) {
 			return nil, 0, apperr.Wrap(apperr.ErrNotFound, "team not found", nil)
 		}
-		teams = []uint64{*teamID}
 	}
-	items, total, err := s.repo.List(ctx, teams, typ, p)
+	items, total, err := s.repo.List(ctx, teams, teamID, typ, p)
 	if err != nil {
 		return nil, 0, err
 	}
