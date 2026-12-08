@@ -24,13 +24,11 @@ func init() {
 	tokens_db_name := os.Getenv("TOKENS_DB_NAME")
 	var err error
 	db_dns := fmt.Sprintf("%s:%s@tcp(%s:%s)/%s?charset=utf8mb4&parseTime=True&loc=Local", db_user, db_pass, db_host, db_port, db_name)
-	fmt.Printf("db_dns: %s", db_dns)
 	PublicDB, err = gorm.Open(mysql.Open(db_dns), &gorm.Config{})
 	if err != nil {
 		panic(err.Error())
 	}
 	tokens_db_dns := fmt.Sprintf("%s:%s@tcp(%s:%s)/%s?charset=utf8mb4&parseTime=True&loc=Local", tokens_db_user, tokens_db_pass, tokens_db_host, tokens_db_port, tokens_db_name)
-	fmt.Printf("tokens_db_dns: %s", tokens_db_dns)
 	PrivateDB, err = gorm.Open(mysql.Open(tokens_db_dns), &gorm.Config{})
 	if err != nil {
 		panic(err.Error())
