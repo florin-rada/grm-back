@@ -17,6 +17,7 @@ import (
 	"github.com/florin-rada/grm-back/internal/auth/keycloak"
 	"github.com/florin-rada/grm-back/internal/config"
 	authctl "github.com/florin-rada/grm-back/internal/controllers/auth"
+	jobsctl "github.com/florin-rada/grm-back/internal/controllers/jobs"
 	mectl "github.com/florin-rada/grm-back/internal/controllers/me"
 	runnersctl "github.com/florin-rada/grm-back/internal/controllers/runners"
 	teamsctl "github.com/florin-rada/grm-back/internal/controllers/teams"
@@ -27,7 +28,9 @@ import (
 	"github.com/florin-rada/grm-back/internal/httpapi"
 	"github.com/florin-rada/grm-back/internal/services/access"
 	"github.com/florin-rada/grm-back/internal/services/credentials"
+	jobssvc "github.com/florin-rada/grm-back/internal/services/jobs"
 	"github.com/florin-rada/grm-back/internal/services/offers"
+	reportssvc "github.com/florin-rada/grm-back/internal/services/reports"
 	runnerssvc "github.com/florin-rada/grm-back/internal/services/runners"
 	teamssvc "github.com/florin-rada/grm-back/internal/services/teams"
 	trackingsvc "github.com/florin-rada/grm-back/internal/services/tracking"
@@ -93,12 +96,14 @@ func run() error {
 
 	accessSvc := access.NewService(access.NewRepository(publicDB))
 	teamsSvc := teamssvc.NewService(teamssvc.NewRepository(publicDB), accessSvc, offers.NewRepository(publicDB))
+	scoper := reportssvc.NewScoper(accessSvc, reportssvc.NewRepository(publicDB))
 	registrars := []httpapi.RouteRegistrar{
 		authctl.NewGitLabController(cfg.GitLab, oauthCfg, usersSvc, credsRepo, factory),
 		mectl.New(credsRepo, factory, cfg.GitLab.AllowedInstances),
 		trackingctl.New(trackingsvc.NewRepository(publicDB)),
 		teamsctl.New(teamsSvc, accessSvc),
 		runnersctl.New(runnerssvc.NewService(runnerssvc.NewRepository(publicDB), accessSvc, factory, teamsSvc)),
+		jobsctl.New(jobssvc.NewService(jobssvc.NewRepository(publicDB), accessSvc, scoper)),
 	}
 	registrars = append(registrars, authctl.KeycloakRegistrars(cfg.Keycloak, kc, usersSvc)...)
 
