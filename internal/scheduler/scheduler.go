@@ -167,8 +167,12 @@ func (s *Scheduler) trigger(ctx context.Context, e *entry, after map[string][]*e
 
 	go func() {
 		defer s.wg.Done()
-		s.runOnce(ctx, e)
-		e.running.Store(false)
+		func() {
+			// Deferred so a Run that exits its goroutine (runtime.Goexit)
+			// can't leave the task marked running forever.
+			defer e.running.Store(false)
+			s.runOnce(ctx, e)
+		}()
 		for _, next := range after[e.task.Name] {
 			s.trigger(ctx, next, after)
 		}
@@ -182,6 +186,10 @@ func (s *Scheduler) runOnce(ctx context.Context, e *entry) {
 		}
 	}()
 	if err := e.task.Run(ctx); err != nil {
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			s.logger.Info("task stopped by shutdown", "task", e.task.Name)
+			return
+		}
 		s.logger.Error("task failed", "task", e.task.Name, "error", err)
 	}
 }
