@@ -29,6 +29,7 @@ import (
 	"github.com/florin-rada/grm-back/internal/services/access"
 	costsvc "github.com/florin-rada/grm-back/internal/services/cost"
 	"github.com/florin-rada/grm-back/internal/services/credentials"
+	reportssvc "github.com/florin-rada/grm-back/internal/services/reports"
 	"github.com/florin-rada/grm-back/internal/services/users"
 	"github.com/florin-rada/grm-back/internal/testutil"
 )
@@ -65,6 +66,8 @@ func newEnv(t *testing.T) *env {
 		Registrars: []httpapi.RouteRegistrar{
 			auth.NewGitLabController(cfg, oauth, usersSvc, creds, factory),
 			costctl.NewModels(costsvc.NewModelsService(costsvc.NewModelsRepository(db.Public), acc)),
+			costctl.NewReports(costsvc.NewCalculator(reportssvc.NewScoper(acc, reportssvc.NewRepository(db.Public)),
+				reportssvc.NewRepository(db.Public), costsvc.NewModelsRepository(db.Public))),
 		},
 	})
 	return &env{h: h, db: db.Public}
@@ -243,4 +246,24 @@ func TestDelete_Foreign404(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, e.do(t, stranger, http.MethodDelete, url, "").Code)
 	require.Equal(t, http.StatusNoContent, e.do(t, owner, http.MethodDelete, url, "").Code)
 	require.Equal(t, http.StatusNotFound, e.do(t, owner, http.MethodDelete, url, "").Code)
+}
+
+func TestTopLists_LimitBounds(t *testing.T) {
+	e := newEnv(t)
+	u := testutil.User(t, e.db)
+	for _, p := range []string{"top_jobs", "top_runners"} {
+		base := "/api/v1/reports/cost/" + p
+		for _, q := range []string{"?limit=0", "?limit=101", "?limit=abc"} {
+			w := e.do(t, u, http.MethodGet, base+q, "")
+			require.Equal(t, http.StatusUnprocessableEntity, w.Code, p+q+w.Body.String())
+		}
+		for _, q := range []string{"", "?limit=1", "?limit=100"} {
+			w := e.do(t, u, http.MethodGet, base+q, "")
+			require.Equal(t, http.StatusOK, w.Code, p+q+w.Body.String())
+			var out map[string]json.RawMessage
+			decode(t, w, &out)
+			require.NotNil(t, out)
+			require.Empty(t, out)
+		}
+	}
 }

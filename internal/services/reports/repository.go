@@ -4,11 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
+	"github.com/florin-rada/grm-back/internal/models/job"
 	"github.com/florin-rada/grm-back/internal/models/report"
 	"github.com/florin-rada/grm-back/internal/models/runner"
 )
@@ -75,6 +79,58 @@ type aggScan struct {
 	DurationJobCount int64
 }
 
+// filterJobs applies the shared report filters: runner scope, the created_at
+// window [from, to) and the optional project/status/branch/name lists.
+func filterJobs(tx *gorm.DB, runnerIDs []uint64, from, to time.Time, projectIDs []uint64, statuses, branches, names []string) *gorm.DB {
+	tx = tx.Where("runner_id IN ?", runnerIDs).
+		Where("created_at >= ? AND created_at < ?", from.UTC(), to.UTC())
+	if len(projectIDs) > 0 {
+		tx = tx.Where("project_id IN ?", projectIDs)
+	}
+	if len(statuses) > 0 {
+		tx = tx.Where("status IN ?", statuses)
+	}
+	if len(branches) > 0 {
+		tx = tx.Where("branch IN ?", branches)
+	}
+	if len(names) > 0 {
+		tx = tx.Where("name IN ?", names)
+	}
+	return tx
+}
+
+// TopJobsWeighted returns the jobs of the runners in rates ordered by
+// duration x rate descending (ties: id descending), at most limit. rates maps
+// runner id to its per-minute rate; the caller calls it once per currency.
+// Empty rates give nil without a query.
+func (r *Repository) TopJobsWeighted(ctx context.Context, rates map[uint64]decimal.Decimal, f report.Filter, limit int) ([]job.Job, error) {
+	if len(rates) == 0 {
+		return nil, nil
+	}
+	ids := make([]uint64, 0, len(rates))
+	for id := range rates {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	var sb strings.Builder
+	sb.WriteString("duration * CASE runner_id")
+	vars := make([]any, 0, 2*len(ids))
+	for _, id := range ids {
+		sb.WriteString(" WHEN ? THEN ?")
+		vars = append(vars, id, rates[id].String())
+	}
+	sb.WriteString(" ELSE 0 END DESC")
+	tx := filterJobs(r.db.WithContext(ctx).Model(&job.Job{}), ids, f.From, f.To,
+		f.ProjectIDs, f.Statuses, f.Branches, f.Names).
+		Order(clause.OrderBy{Expression: clause.Expr{SQL: sb.String(), Vars: vars}}).
+		Order("id DESC").Limit(limit)
+	var jobs []job.Job
+	if err := tx.Find(&jobs).Error; err != nil {
+		return nil, fmt.Errorf("top jobs: %w", err)
+	}
+	return jobs, nil
+}
+
 // Aggregate runs the grouped query. An empty RunnerIDs scope returns nil
 // without touching the database.
 func (r *Repository) Aggregate(ctx context.Context, q AggQuery) ([]AggRow, error) {
@@ -111,22 +167,8 @@ func (r *Repository) Aggregate(ctx context.Context, q AggQuery) ([]AggRow, error
 		"COALESCE(SUM(duration > 0), 0) AS duration_job_count")
 	groups = append(groups, "status")
 
-	tx := r.db.WithContext(ctx).Table("jobs").
-		Select(strings.Join(cols, ", ")).
-		Where("runner_id IN ?", q.RunnerIDs).
-		Where("created_at >= ? AND created_at < ?", q.From.UTC(), q.To.UTC())
-	if len(q.ProjectIDs) > 0 {
-		tx = tx.Where("project_id IN ?", q.ProjectIDs)
-	}
-	if len(q.Statuses) > 0 {
-		tx = tx.Where("status IN ?", q.Statuses)
-	}
-	if len(q.Branches) > 0 {
-		tx = tx.Where("branch IN ?", q.Branches)
-	}
-	if len(q.Names) > 0 {
-		tx = tx.Where("name IN ?", q.Names)
-	}
+	tx := filterJobs(r.db.WithContext(ctx).Table("jobs").Select(strings.Join(cols, ", ")),
+		q.RunnerIDs, q.From, q.To, q.ProjectIDs, q.Statuses, q.Branches, q.Names)
 	var scans []aggScan
 	if err := tx.Group(strings.Join(groups, ", ")).Scan(&scans).Error; err != nil {
 		return nil, fmt.Errorf("aggregate jobs: %w", err)

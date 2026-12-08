@@ -11,6 +11,7 @@ import (
 
 	"github.com/florin-rada/grm-back/internal/apperr"
 	"github.com/florin-rada/grm-back/internal/models/costmodel"
+	"github.com/florin-rada/grm-back/internal/models/job"
 	"github.com/florin-rada/grm-back/internal/models/report"
 	"github.com/florin-rada/grm-back/internal/services/reports"
 )
@@ -324,4 +325,131 @@ func (c *Calculator) Trends(ctx context.Context, actorID uint64, f report.Filter
 		pts = append(pts, TrendPoint{BucketStart: t, Costs: costs})
 	}
 	return pts, nil
+}
+
+// Bounds of the top lists' limit.
+const (
+	DefaultTopLimit = 10
+	MaxTopLimit     = 100
+)
+
+// JobCost is a job with its cost.
+type JobCost struct {
+	Job  job.Job `json:"job"`
+	Cost Money   `json:"cost"`
+}
+
+// RunnerCost is a runner with its cost in the window.
+type RunnerCost struct {
+	RunnerID    uint64 `json:"runner_id"`
+	Description string `json:"description"`
+	Cost        Money  `json:"cost"`
+	JobCount    int64  `json:"job_count"`
+}
+
+func checkTopLimit(limit int) error {
+	if limit < 1 || limit > MaxTopLimit {
+		return apperr.Validation("limit must be between 1 and 100")
+	}
+	return nil
+}
+
+// TopJobs returns, per currency, the limit most expensive jobs in scope.
+// Jobs of runners without an applicable model are excluded.
+func (c *Calculator) TopJobs(ctx context.Context, actorID uint64, f report.Filter, limit int) (map[string][]JobCost, error) {
+	if err := checkTopLimit(limit); err != nil {
+		return nil, err
+	}
+	out := map[string][]JobCost{}
+	ids, err := c.scoper.ScopeRunners(ctx, actorID, f)
+	if err != nil || len(ids) == 0 {
+		return out, err
+	}
+	rates, _, err := c.Rates(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	byCurrency := map[string]map[uint64]decimal.Decimal{}
+	for id, r := range rates {
+		if !r.Priced {
+			continue
+		}
+		m := byCurrency[r.Model.Currency]
+		if m == nil {
+			m = map[uint64]decimal.Decimal{}
+			byCurrency[r.Model.Currency] = m
+		}
+		m[id] = r.Model.Rate
+	}
+	for cur, m := range byCurrency {
+		jobs, err := c.repo.TopJobsWeighted(ctx, m, f, limit)
+		if err != nil {
+			return nil, err
+		}
+		if len(jobs) == 0 {
+			continue
+		}
+		list := make([]JobCost, 0, len(jobs))
+		for _, j := range jobs {
+			list = append(list, JobCost{Job: j, Cost: Money{Currency: cur, Amount: CostOf(j.Duration, m[j.RunnerID])}})
+		}
+		out[cur] = list
+	}
+	return out, nil
+}
+
+// TopRunners returns, per currency, the limit most expensive runners in scope.
+func (c *Calculator) TopRunners(ctx context.Context, actorID uint64, f report.Filter, limit int) (map[string][]RunnerCost, error) {
+	if err := checkTopLimit(limit); err != nil {
+		return nil, err
+	}
+	out := map[string][]RunnerCost{}
+	ids, err := c.scoper.ScopeRunners(ctx, actorID, f)
+	if err != nil || len(ids) == 0 {
+		return out, err
+	}
+	rates, metas, err := c.Rates(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := c.aggregate(ctx, ids, f, reports.GroupRunner)
+	if err != nil {
+		return nil, err
+	}
+	perRunner := map[uint64]*RunnerCost{}
+	secs := map[uint64]float64{}
+	for _, row := range rows {
+		rate := rates[row.RunnerID]
+		if !rate.Priced {
+			continue
+		}
+		rc := perRunner[row.RunnerID]
+		if rc == nil {
+			rc = &RunnerCost{
+				RunnerID:    row.RunnerID,
+				Description: runnerLabel(metas[row.RunnerID]),
+				Cost:        Money{Currency: rate.Model.Currency},
+			}
+			perRunner[row.RunnerID] = rc
+		}
+		rc.JobCount += row.JobCount
+		secs[row.RunnerID] += row.DurationSeconds
+	}
+	for id, rc := range perRunner {
+		rc.Cost.Amount = CostOf(secs[id], rates[id].Model.Rate)
+		out[rc.Cost.Currency] = append(out[rc.Cost.Currency], *rc)
+	}
+	for cur, list := range out {
+		sort.Slice(list, func(i, j int) bool {
+			if cmp := list[i].Cost.Amount.Cmp(list[j].Cost.Amount); cmp != 0 {
+				return cmp > 0
+			}
+			return list[i].RunnerID < list[j].RunnerID
+		})
+		if len(list) > limit {
+			list = list[:limit]
+		}
+		out[cur] = list
+	}
+	return out, nil
 }

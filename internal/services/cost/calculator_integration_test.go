@@ -218,3 +218,127 @@ func TestCostReport_ForeignTeamFilter404(t *testing.T) {
 	_, err = calc(db).Trends(context.Background(), u.ID, f)
 	require.ErrorIs(t, err, apperr.ErrNotFound)
 }
+
+func TestTopJobs_RankedByCostNotDuration(t *testing.T) {
+	db := testutil.NewDB(t).Public
+	u := testutil.User(t, db)
+	tm := testutil.Team(t, db, u)
+	cheap := testutil.Runner(t, db, u)
+	dear := testutil.Runner(t, db, u)
+	testutil.Assign(t, db, tm, cheap, false)
+	testutil.Assign(t, db, tm, dear, false)
+	rateModel(t, db, costmodel.TypePerRunner, &tm, "0.1", "USD", func(m *costmodel.CostModel) { m.RunnerID = &cheap.ID })
+	rateModel(t, db, costmodel.TypePerRunner, &tm, "1", "USD", func(m *costmodel.CostModel) { m.RunnerID = &dear.ID })
+	jobAt(t, db, cheap, 0, 600) // 10 min * 0.1 = 1.00
+	jobAt(t, db, dear, 0, 120)  // 2 min * 1.0 = 2.00
+
+	out, err := calc(db).TopJobs(context.Background(), u.ID, filter(3), 10)
+	require.NoError(t, err)
+	require.Len(t, out["USD"], 2)
+	require.Equal(t, dear.ID, out["USD"][0].Job.RunnerID)
+	require.Equal(t, "2.00", out["USD"][0].Cost.Amount.StringFixed(2))
+	require.Equal(t, cheap.ID, out["USD"][1].Job.RunnerID)
+	require.Equal(t, "1.00", out["USD"][1].Cost.Amount.StringFixed(2))
+
+	out, err = calc(db).TopJobs(context.Background(), u.ID, filter(3), 1)
+	require.NoError(t, err)
+	require.Len(t, out["USD"], 1)
+}
+
+func TestTopJobs_PerCurrency(t *testing.T) {
+	db := testutil.NewDB(t).Public
+	u := testutil.User(t, db)
+	tm := testutil.Team(t, db, u)
+	usd := testutil.Runner(t, db, u)
+	eur := testutil.Runner(t, db, u)
+	testutil.Assign(t, db, tm, usd, false)
+	testutil.Assign(t, db, tm, eur, false)
+	rateModel(t, db, costmodel.TypePerRunner, &tm, "1", "USD", func(m *costmodel.CostModel) { m.RunnerID = &usd.ID })
+	rateModel(t, db, costmodel.TypePerRunner, &tm, "2", "EUR", func(m *costmodel.CostModel) { m.RunnerID = &eur.ID })
+	jobAt(t, db, usd, 0, 60)
+	jobAt(t, db, eur, 0, 60)
+
+	out, err := calc(db).TopJobs(context.Background(), u.ID, filter(3), 10)
+	require.NoError(t, err)
+	require.Len(t, out, 2)
+	require.Len(t, out["USD"], 1)
+	require.Len(t, out["EUR"], 1)
+	require.Equal(t, usd.ID, out["USD"][0].Job.RunnerID)
+	require.Equal(t, "2.00", out["EUR"][0].Cost.Amount.StringFixed(2))
+	require.Equal(t, "EUR", out["EUR"][0].Cost.Currency)
+
+	runners, err := calc(db).TopRunners(context.Background(), u.ID, filter(3), 10)
+	require.NoError(t, err)
+	require.Len(t, runners["USD"], 1)
+	require.Len(t, runners["EUR"], 1)
+	require.EqualValues(t, 1, runners["EUR"][0].JobCount)
+	require.Equal(t, "2.00", runners["EUR"][0].Cost.Amount.StringFixed(2))
+}
+
+func TestTopJobs_UnpricedExcluded(t *testing.T) {
+	db := testutil.NewDB(t).Public
+	u := testutil.User(t, db)
+	tm := testutil.Team(t, db, u)
+	priced := testutil.Runner(t, db, u)
+	unpriced := testutil.Runner(t, db, u)
+	testutil.Assign(t, db, tm, priced, false)
+	testutil.Assign(t, db, tm, unpriced, false)
+	rateModel(t, db, costmodel.TypePerRunner, &tm, "1", "USD", func(m *costmodel.CostModel) { m.RunnerID = &priced.ID })
+	jobAt(t, db, priced, 0, 60)
+	jobAt(t, db, unpriced, 0, 6000)
+
+	out, err := calc(db).TopJobs(context.Background(), u.ID, filter(3), 10)
+	require.NoError(t, err)
+	require.Len(t, out["USD"], 1)
+	require.Equal(t, priced.ID, out["USD"][0].Job.RunnerID)
+
+	runners, err := calc(db).TopRunners(context.Background(), u.ID, filter(3), 10)
+	require.NoError(t, err)
+	require.Len(t, runners["USD"], 1)
+	require.Equal(t, priced.ID, runners["USD"][0].RunnerID)
+
+	// No priced runner at all, or no runner in scope: empty maps, not nil.
+	empty := testutil.User(t, db)
+	out, err = calc(db).TopJobs(context.Background(), empty.ID, filter(3), 10)
+	require.NoError(t, err)
+	require.NotNil(t, out)
+	require.Empty(t, out)
+}
+
+func TestTopRunners_OrderAndLimit(t *testing.T) {
+	db := testutil.NewDB(t).Public
+	u := testutil.User(t, db)
+	tm := testutil.Team(t, db, u)
+	a := testutil.Runner(t, db, u, func(r *runner.Runner) { r.Description = "a" })
+	b := testutil.Runner(t, db, u, func(r *runner.Runner) { r.Description = "" })
+	testutil.Assign(t, db, tm, a, false)
+	testutil.Assign(t, db, tm, b, false)
+	rateModel(t, db, costmodel.TypePerTeam, &tm, "1", "USD")
+	jobAt(t, db, a, 0, 60)
+	jobAt(t, db, b, 0, 60)
+	jobAt(t, db, b, 1, 60)
+
+	out, err := calc(db).TopRunners(context.Background(), u.ID, filter(3), 10)
+	require.NoError(t, err)
+	require.Len(t, out["USD"], 2)
+	require.Equal(t, b.ID, out["USD"][0].RunnerID)
+	require.EqualValues(t, 2, out["USD"][0].JobCount)
+	require.Equal(t, "runner #", out["USD"][0].Description[:8])
+	require.Equal(t, "2.00", out["USD"][0].Cost.Amount.StringFixed(2))
+	require.Equal(t, "a", out["USD"][1].Description)
+
+	out, err = calc(db).TopRunners(context.Background(), u.ID, filter(3), 1)
+	require.NoError(t, err)
+	require.Len(t, out["USD"], 1)
+}
+
+func TestTopRunners_LimitBounds(t *testing.T) {
+	db := testutil.NewDB(t).Public
+	u := testutil.User(t, db)
+	for _, l := range []int{0, 101, -1} {
+		_, err := calc(db).TopRunners(context.Background(), u.ID, filter(3), l)
+		require.ErrorIs(t, err, apperr.ErrValidation, l)
+		_, err = calc(db).TopJobs(context.Background(), u.ID, filter(3), l)
+		require.ErrorIs(t, err, apperr.ErrValidation, l)
+	}
+}
