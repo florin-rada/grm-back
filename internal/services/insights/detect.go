@@ -60,7 +60,10 @@ func Detect(f RunnerFacts, th config.Insights, now time.Time) []Finding {
 	idle := false
 	if f.Runner.Online && !zombie {
 		switch {
-		case f.LastJobAt == nil:
+		case f.LastJobAt == nil && now.Sub(f.Runner.CreatedAt) > th.IdleAfter:
+			// Never ran a job: idle only once it has been registered longer
+			// than IdleAfter, so details.value (hours) agrees with the
+			// threshold and a fresh runner isn't flagged.
 			idle = true
 			h := hours(now.Sub(f.Runner.CreatedAt))
 			out = append(out, Finding{
@@ -68,7 +71,7 @@ func Detect(f RunnerFacts, th config.Insights, now time.Time) []Finding {
 				Description: fmt.Sprintf("No jobs since registration %dh ago", int64(h)),
 				Details:     map[string]any{"value": h},
 			})
-		case now.Sub(*f.LastJobAt) > th.IdleAfter:
+		case f.LastJobAt != nil && now.Sub(*f.LastJobAt) > th.IdleAfter:
 			idle = true
 			h := hours(now.Sub(*f.LastJobAt))
 			out = append(out, Finding{

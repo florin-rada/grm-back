@@ -76,6 +76,11 @@ func TestDetect(t *testing.T) {
 			[]want{{insight.TypeIdle, insight.SeverityWarning, 30}}},
 		{"idle with no jobs ever", healthy(func(f *RunnerFacts) { f.LastJobAt = nil }),
 			[]want{{insight.TypeIdle, insight.SeverityWarning, 1000}}},
+		{"new runner with no jobs is not idle yet", healthy(func(f *RunnerFacts) {
+			f.LastJobAt = nil
+			f.Runner.CreatedAt = *ago(2)
+			f.JobsInWindow, f.SuccessInWindow, f.FailedInWindow = 0, 0, 0
+		}), []want{{insight.TypeUnderutilized, insight.SeverityInfo, 0}}},
 		{"idle suppresses underutilized", healthy(func(f *RunnerFacts) {
 			f.LastJobAt = ago(30)
 			f.JobsInWindow, f.SuccessInWindow, f.FailedInWindow = 3, 3, 0
