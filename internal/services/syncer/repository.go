@@ -211,7 +211,7 @@ func keepIfNull(cols ...string) []clause.Assignment {
 }
 
 // keepIfEmpty assigns col from the inserted row, keeping the stored value when
-// the inserted one equals empty (an SQL literal such as 0 or ”).
+// the inserted one equals empty (an SQL literal such as 0 or the empty string).
 func keepIfEmpty(col, empty string) clause.Assignment {
 	return clause.Assignment{
 		Column: clause.Column{Name: col},

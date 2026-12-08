@@ -117,6 +117,11 @@ var errNoSyncUser = errors.New("runner has no sync user")
 // error is logged only. Nothing is reported when ctx is done: a shutdown is not
 // a failure of the runner.
 func (s *Service) report(ctx context.Context, r runner.Runner, err error) {
+	defer func() { // a misbehaving reporter must not crash the synchronizer
+		if p := recover(); p != nil {
+			s.log.Error("failure reporter panicked", "runner_id", r.ID, "panic", fmt.Sprint(p))
+		}
+	}()
 	if err == nil {
 		if rerr := s.fr.RunnerSyncSucceeded(ctx, r.ID); rerr != nil {
 			s.log.Error("report runner sync success", "runner_id", r.ID, "error", rerr)
@@ -126,7 +131,7 @@ func (s *Service) report(ctx context.Context, r runner.Runner, err error) {
 	if ctx.Err() != nil {
 		return
 	}
-	reason := ReasonGitlabError
+	var reason string
 	if errors.Is(err, errNoSyncUser) {
 		reason = ReasonNoSyncUser
 	} else {

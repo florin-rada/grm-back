@@ -1,8 +1,11 @@
 package syncer
 
 import (
+	"net/http"
+
 	"context"
 	"errors"
+	"golang.org/x/oauth2"
 	"log/slog"
 
 	"github.com/florin-rada/grm-back/internal/apperr"
@@ -62,9 +65,20 @@ func failureReason(err error) string {
 		return ReasonInstanceMismatch
 	case errors.Is(err, errRunnerNotFound):
 		return ReasonRunnerNotFound
-	case gitlabx.IsAuthError(err):
+	case gitlabx.IsAuthError(err), refreshRejected(err):
 		return ReasonUnauthorized
 	default:
 		return ReasonGitlabError
 	}
+}
+
+// refreshRejected reports whether err is GitLab refusing an OAuth token
+// refresh (revoked or expired refresh token): the user must log in again, so
+// it is an authorization failure rather than a GitLab error.
+func refreshRejected(err error) bool {
+	var re *oauth2.RetrieveError
+	if !errors.As(err, &re) || re.Response == nil {
+		return false
+	}
+	return re.Response.StatusCode == http.StatusBadRequest || re.Response.StatusCode == http.StatusUnauthorized
 }
