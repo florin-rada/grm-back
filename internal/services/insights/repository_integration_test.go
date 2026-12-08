@@ -93,6 +93,16 @@ func TestTouch_OnlyOpen(t *testing.T) {
 	require.Equal(t, "new", open[0].Description)
 	require.EqualValues(t, 5, open[0].Details["value"])
 	require.True(t, seen.Equal(open[0].LastSeenAt))
+
+	// A resolved row is never touched.
+	ok, err := repo.Resolve(ctx, in.ID, seen, nil, "auto")
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, repo.Touch(ctx, in.ID, seen.Add(time.Hour), map[string]any{"value": 9}, insight.SeverityInfo, "late"))
+	var got insight.Insight
+	require.NoError(t, db.First(&got, in.ID).Error)
+	require.Equal(t, "new", got.Description)
+	require.True(t, seen.Equal(got.LastSeenAt))
 }
 
 func TestList_StatusFilter(t *testing.T) {
