@@ -35,11 +35,15 @@ type Crypto struct {
 	Key []byte `env:"KEY,required,notEmpty" secret:"true"`
 }
 
-// envOptions makes the env parser decode []byte fields from base64.
-var envOptions = env.Options{
-	FuncMap: map[reflect.Type]env.ParserFunc{
-		reflect.TypeOf([]byte(nil)): parseBytes,
-	},
+// envOptions returns fresh parser options (no shared mutable state). []byte
+// fields are decoded from base64; CRYPTO_KEY is the only []byte field, so the
+// decode error names it. Give a new []byte field its own type if added.
+func envOptions() env.Options {
+	return env.Options{
+		FuncMap: map[reflect.Type]env.ParserFunc{
+			reflect.TypeOf([]byte(nil)): parseBytes,
+		},
+	}
 }
 
 // parseBytes base64-decodes a []byte field. Its error names the variable but
@@ -111,14 +115,14 @@ type GitLab struct {
 // returns every problem at once.
 func Load() (*Config, error) {
 	cfg := new(Config)
-	return finish(cfg, env.ParseWithOptions(cfg, envOptions))
+	return finish(cfg, env.ParseWithOptions(cfg, envOptions()))
 }
 
 // LoadFrom is Load with an explicit set of variables instead of the process
 // environment. It exists for tests.
 func LoadFrom(vars map[string]string) (*Config, error) {
 	cfg := new(Config)
-	opts := envOptions
+	opts := envOptions()
 	opts.Environment = vars
 	return finish(cfg, env.ParseWithOptions(cfg, opts))
 }
