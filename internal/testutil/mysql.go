@@ -36,7 +36,6 @@ import (
 const (
 	mysqlImage = "mysql:8.0"
 	rootPass   = "testroot"
-	dsnParams  = "parseTime=true&loc=UTC&charset=utf8mb4&multiStatements=true"
 )
 
 // rootDSN is the server DSN shared by all tests of the package, set by Main.
@@ -129,28 +128,39 @@ func createDB(t *testing.T) (*sql.DB, *gorm.DB) {
 
 	admin, err := sql.Open("mysql", serverDSN(""))
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = admin.Close() })
 	_, err = admin.Exec("CREATE DATABASE " + name + " CHARACTER SET utf8mb4")
 	require.NoError(t, err)
+	// Registered before anything else can fail, so the database never leaks.
+	// Cleanups run LIFO: handles below close first, then this drop runs.
+	t.Cleanup(func() {
+		if _, err := admin.Exec("DROP DATABASE IF EXISTS " + name); err != nil {
+			t.Logf("testutil: drop database %s: %v", name, err)
+		}
+	})
 
-	dsn := serverDSN(name)
-	sqlDB, err := sql.Open("mysql", dsn)
+	sqlDB, err := sql.Open("mysql", serverDSN(name))
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	gdb, err := gorm.Open(gormmysql.New(gormmysql.Config{Conn: sqlDB}), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	require.NoError(t, err)
-
-	t.Cleanup(func() {
-		_ = sqlDB.Close()
-		if _, err := admin.Exec("DROP DATABASE IF EXISTS " + name); err != nil {
-			t.Logf("testutil: drop database %s: %v", name, err)
-		}
-		_ = admin.Close()
-	})
 	return sqlDB, gdb
 }
 
 // serverDSN returns a DSN for the test server and the given database name.
+// It keeps the server's network, address and credentials (escaped properly by
+// FormatDSN) and forces the options the migrations and models rely on.
 func serverDSN(dbName string) string {
-	return fmt.Sprintf("%s:%s@tcp(%s)/%s?%s", rootDSN.User, rootDSN.Passwd, rootDSN.Addr, dbName, dsnParams)
+	cfg := rootDSN.Clone()
+	cfg.DBName = dbName
+	cfg.ParseTime = true
+	cfg.Loc = time.UTC
+	cfg.MultiStatements = true
+	if cfg.Params == nil {
+		cfg.Params = map[string]string{}
+	}
+	cfg.Params["charset"] = "utf8mb4"
+	return cfg.FormatDSN()
 }
