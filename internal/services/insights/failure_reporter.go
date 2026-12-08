@@ -3,6 +3,7 @@ package insights
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -62,7 +63,7 @@ func (d *DBFailureReporter) RunnerSyncFailed(ctx context.Context, runnerID uint6
 			return err
 		}
 	}
-	return nil
+	return fmt.Errorf("record sync failure for runner %d: open insight kept conflicting", runnerID)
 }
 
 // RunnerSyncSucceeded auto-resolves the runner's open sync_failure, if any.
