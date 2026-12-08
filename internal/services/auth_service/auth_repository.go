@@ -6,10 +6,10 @@ import (
 )
 
 type AuthRepository struct {
-	config *config.AuthConfig
+	config *config.GitLab
 	db     *gorm.DB
 }
 
-func NewAuthRepository(db *gorm.DB, config *config.AuthConfig) *AuthRepository {
+func NewAuthRepository(db *gorm.DB, config *config.GitLab) *AuthRepository {
 	return &AuthRepository{db: db, config: config}
 }

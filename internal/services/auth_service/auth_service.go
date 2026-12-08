@@ -18,21 +18,21 @@ import (
 type AuthService struct {
 	ar     *AuthRepository
 	us     *userservice.UserService
-	config *config.AuthConfig
+	config *config.GitLab
 	oauth  *oauth2.Config
 }
 
-func NewAuthService(db *gorm.DB, config *config.AuthConfig, us *userservice.UserService) *AuthService {
+func NewAuthService(db *gorm.DB, config *config.GitLab, us *userservice.UserService) *AuthService {
 	return &AuthService{
 		ar: NewAuthRepository(db, config), config: config,
 		oauth: &oauth2.Config{
-			ClientID:     config.GitlabAPIKey,
-			ClientSecret: config.GitlabAPISecretKey,
+			ClientID:     config.ClientID,
+			ClientSecret: config.ClientSecret,
 			RedirectURL:  config.RedirectURL,
 			Scopes:       []string{"read_user", "read_api", "read_repository"},
 			Endpoint: oauth2.Endpoint{
-				AuthURL:  config.GitlabAuthURL,
-				TokenURL: config.GitlabTokenURL,
+				AuthURL:  config.AuthURL,
+				TokenURL: config.TokenURL,
 			},
 		},
 		us: us,

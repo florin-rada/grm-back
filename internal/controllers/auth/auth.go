@@ -13,11 +13,11 @@ import (
 
 type AuthController struct {
 	db          *gorm.DB
-	Config      *config.AuthConfig
+	Config      *config.GitLab
 	authService *auth_service.AuthService
 }
 
-func NewAuthController(db *gorm.DB, config *config.AuthConfig) *AuthController {
+func NewAuthController(db *gorm.DB, config *config.GitLab) *AuthController {
 	return &AuthController{db: db, Config: config, authService: auth_service.NewAuthService(db, config, userservice.NewUserService(userservice.NewUserRepository(db)))}
 }
 

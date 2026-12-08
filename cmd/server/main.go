@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log/slog"
 	"os"
 	"time"
 
@@ -84,12 +85,16 @@ func main() {
 		MaxAge:        12 * time.Hour,
 		AllowWildcard: true,
 	}))
-	cfg := config.LoadConfig()
+	cfg, err := config.Load()
+	if err != nil {
+		slog.Error("invalid configuration", "error", err)
+		os.Exit(1)
+	}
 	// oc := offers.NewOfferController(database.PublicDB)
 	rc := runners.NewRunnerController(database.PublicDB)
 	jc := jobs.NewJobsController(database.PublicDB)
 	tc := tracking.NewTrackingController(database.PublicDB)
-	ac := auth.NewAuthController(database.PublicDB, cfg.AuthConfig)
+	ac := auth.NewAuthController(database.PublicDB, &cfg.GitLab)
 	r.GET("/auth/gitlab", ac.RedirectToGitlabAuth)
 	r.GET("/auth/gitlab/callback", ac.GitlabAuthCallback)
 	r.POST("/login", login.ValidateLogin)

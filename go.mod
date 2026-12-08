@@ -1,10 +1,11 @@
 module github.com/florin-rada/grm-back
 
-go 1.26
+go 1.26.0
 
 require (
 	github.com/DATA-DOG/go-sqlmock v1.5.0
 	github.com/Nerzal/gocloak/v12 v12.0.0
+	github.com/caarlos0/env/v11 v11.4.2
 	github.com/gin-contrib/cors v1.4.0
 	github.com/gin-contrib/sessions v0.0.5
 	github.com/gin-gonic/gin v1.8.1
