@@ -15,6 +15,7 @@ require (
 	github.com/testcontainers/testcontainers-go/modules/mysql v0.45.0
 	gitlab.com/gitlab-org/api/client-go/v2 v2.64.0
 	golang.org/x/oauth2 v0.38.0
+	golang.org/x/sync v0.25.0
 	gorm.io/driver/mysql v1.3.4
 	gorm.io/gorm v1.23.7
 )

@@ -270,3 +270,42 @@ func TestLoadDBFrom_MissingVars(t *testing.T) {
 		t.Fatal("want error for missing database variables")
 	}
 }
+
+func TestLoadFrom_SyncDefaults(t *testing.T) {
+	cfg, err := LoadFrom(validEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Sync{
+		Interval: 60 * time.Second, BackfillDays: 30, MaxPagesPerRun: 50, MaxOpenJobRefresh: 100,
+		MaxNewPipelineFetch: 100, Concurrency: 8, RunnerTimeout: 2 * time.Minute,
+	}
+	if cfg.Sync != want {
+		t.Errorf("Sync = %+v, want %+v", cfg.Sync, want)
+	}
+}
+
+func TestLoadFrom_SyncOverridesAndValidation(t *testing.T) {
+	env := validEnv()
+	env["SYNC_INTERVAL"] = "5s"
+	env["SYNC_CONCURRENCY"] = "2"
+	cfg, err := LoadFrom(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Sync.Interval != 5*time.Second || cfg.Sync.Concurrency != 2 {
+		t.Errorf("overrides not applied: %+v", cfg.Sync)
+	}
+
+	for _, name := range []string{
+		"SYNC_INTERVAL", "SYNC_BACKFILL_DAYS", "SYNC_MAX_PAGES_PER_RUN", "SYNC_MAX_OPEN_JOB_REFRESH",
+		"SYNC_MAX_NEW_PIPELINE_FETCH", "SYNC_CONCURRENCY", "SYNC_RUNNER_TIMEOUT",
+	} {
+		env := validEnv()
+		env[name] = "0"
+		_, err := LoadFrom(env)
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s=0: error = %v, want one naming %s", name, err, name)
+		}
+	}
+}

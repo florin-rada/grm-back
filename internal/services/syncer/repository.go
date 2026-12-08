@@ -147,8 +147,11 @@ func saveBatch(tx *gorm.DB, b Batch) error {
 		pipeRows[i] = row
 	}
 	if err := insertChunks(tx, pipeRows, clause.OnConflict{
-		DoUpdates: append(clause.AssignmentColumns([]string{"iid", "ref", "status", "web_url", "created_at", "updated_at"}),
-			keepIfNull("project_id")...),
+		// A pipeline embedded in a job has no iid, web_url or timestamps;
+		// those must not wipe the full details stored earlier.
+		DoUpdates: append(clause.AssignmentColumns([]string{"ref", "status"}),
+			append(keepIfNull("project_id", "created_at", "updated_at"),
+				keepIfEmpty("iid", "0"), keepIfEmpty("web_url", "''"))...),
 	}); err != nil {
 		return err
 	}
@@ -205,6 +208,15 @@ func keepIfNull(cols ...string) []clause.Assignment {
 		}
 	}
 	return out
+}
+
+// keepIfEmpty assigns col from the inserted row, keeping the stored value when
+// the inserted one equals empty (an SQL literal such as 0 or ”).
+func keepIfEmpty(col, empty string) clause.Assignment {
+	return clause.Assignment{
+		Column: clause.Column{Name: col},
+		Value:  gorm.Expr("COALESCE(NULLIF(VALUES(`" + col + "`), " + empty + "), `" + col + "`)"),
+	}
 }
 
 func replaceTags(tx *gorm.DB, runnerID uint64, tags []string) error {

@@ -26,6 +26,18 @@ type Config struct {
 	Crypto    Crypto   `envPrefix:"CRYPTO_"`
 	Keycloak  Keycloak `envPrefix:"KEYCLOAK_"`
 	GitLab    GitLab   `envPrefix:"GITLAB_"`
+	Sync      Sync     `envPrefix:"SYNC_"`
+}
+
+// Sync configures the synchronizer (see docs/adr/0014-job-synchronization-strategy.md).
+type Sync struct {
+	Interval            time.Duration `env:"INTERVAL" envDefault:"60s"`
+	BackfillDays        int           `env:"BACKFILL_DAYS" envDefault:"30"`
+	MaxPagesPerRun      int           `env:"MAX_PAGES_PER_RUN" envDefault:"50"`
+	MaxOpenJobRefresh   int           `env:"MAX_OPEN_JOB_REFRESH" envDefault:"100"`
+	MaxNewPipelineFetch int           `env:"MAX_NEW_PIPELINE_FETCH" envDefault:"100"`
+	Concurrency         int           `env:"CONCURRENCY" envDefault:"8"`
+	RunnerTimeout       time.Duration `env:"RUNNER_TIMEOUT" envDefault:"2m"`
 }
 
 // Crypto holds the key for sealing secrets at rest (see
@@ -179,6 +191,24 @@ func (c *Config) Validate() error {
 	}
 	if c.GitLab.TokenURL == "" {
 		c.GitLab.TokenURL = base + "/oauth/token"
+	}
+
+	syncChecks := []struct {
+		name string
+		ok   bool
+	}{
+		{"SYNC_INTERVAL", c.Sync.Interval > 0},
+		{"SYNC_BACKFILL_DAYS", c.Sync.BackfillDays > 0},
+		{"SYNC_MAX_PAGES_PER_RUN", c.Sync.MaxPagesPerRun > 0},
+		{"SYNC_MAX_OPEN_JOB_REFRESH", c.Sync.MaxOpenJobRefresh > 0},
+		{"SYNC_MAX_NEW_PIPELINE_FETCH", c.Sync.MaxNewPipelineFetch > 0},
+		{"SYNC_CONCURRENCY", c.Sync.Concurrency > 0},
+		{"SYNC_RUNNER_TIMEOUT", c.Sync.RunnerTimeout > 0},
+	}
+	for _, sc := range syncChecks {
+		if !sc.ok {
+			errs = append(errs, fmt.Errorf("%s must be greater than 0", sc.name))
+		}
 	}
 
 	return errors.Join(errs...)
