@@ -83,4 +83,21 @@ func TestCostModelsMigration_UniqueScope(t *testing.T) {
 	testutil.CostModel(t, db, func(m *costmodel.CostModel) { m.CreatedBy = owner.ID })
 	g := costmodel.CostModel{Type: costmodel.TypeGlobal, Rate: first.Rate, Currency: "EUR", CreatedBy: owner.ID}
 	require.ErrorContains(t, db.Create(&g).Error, "Duplicate entry")
+
+	// Tags that differ only in case are distinct scopes (scope_key is utf8mb4_bin).
+	upper := costmodel.CostModel{Rate: first.Rate, Currency: first.Currency}
+	perTag(&upper)
+	tagUpper := "Docker"
+	upper.Tag = &tagUpper
+	require.NoError(t, db.Create(&upper).Error)
+
+	// A rate/currency update and a Save keep scope_key correct.
+	require.NoError(t, db.Model(&first).Updates(map[string]any{"rate": "2.5", "currency": "EUR"}).Error)
+	var got costmodel.CostModel
+	require.NoError(t, db.First(&got, first.ID).Error)
+	require.Equal(t, got.ComputeScopeKey(), got.ScopeKey)
+	got.Currency = "GBP"
+	require.NoError(t, db.Save(&got).Error)
+	require.NoError(t, db.First(&got, first.ID).Error)
+	require.Equal(t, got.ComputeScopeKey(), got.ScopeKey)
 }

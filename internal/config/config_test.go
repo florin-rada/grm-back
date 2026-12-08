@@ -336,11 +336,14 @@ func TestLoadFrom_CostOverridesAndValidation(t *testing.T) {
 		t.Errorf("overrides not applied: %+v", cfg.Cost)
 	}
 
-	for name, bad := range map[string]string{
-		"COST_ANOMALY_THRESHOLD_PCT": "0",
-		"COST_ANOMALY_MIN_BASELINE":  "-1",
-		"COST_ANOMALY_BASELINE_DAYS": "0",
+	for _, c := range [][2]string{
+		{"COST_ANOMALY_THRESHOLD_PCT", "0"},
+		{"COST_ANOMALY_THRESHOLD_PCT", "NaN"},
+		{"COST_ANOMALY_THRESHOLD_PCT", "+Inf"},
+		{"COST_ANOMALY_MIN_BASELINE", "-1"},
+		{"COST_ANOMALY_BASELINE_DAYS", "0"},
 	} {
+		name, bad := c[0], c[1]
 		env := validEnv()
 		env[name] = bad
 		if _, err := LoadFrom(env); err == nil || !strings.Contains(err.Error(), name) {

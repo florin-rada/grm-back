@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -64,7 +65,10 @@ func (m CostModel) ComputeScopeKey() string {
 	return strings.Join([]string{string(m.Type), team, runner, tag}, ":")
 }
 
-// BeforeSave keeps scope_key in step with the scope columns.
+// BeforeSave keeps scope_key in step with the scope columns on Create and
+// Save. It cannot see a Model(...).Updates(map or struct) SET list, so the
+// scope columns (type, team_id, runner_id, tag) are immutable after create:
+// updates may change only rate and currency.
 func (m *CostModel) BeforeSave(_ *gorm.DB) error {
 	m.ScopeKey = m.ComputeScopeKey()
 	return nil
@@ -103,7 +107,7 @@ func (m CostModel) Validate() error {
 		has(hasTeam, "team_id", true)
 		has(hasRunner, "runner_id", false)
 		has(hasTag, "tag", true)
-		if hasTag && (*m.Tag == "" || len(*m.Tag) > maxTagLen) {
+		if hasTag && (strings.TrimSpace(*m.Tag) == "" || utf8.RuneCountInString(*m.Tag) > maxTagLen) {
 			errs = append(errs, fmt.Errorf("tag must be 1 to %d characters", maxTagLen))
 		}
 	default:

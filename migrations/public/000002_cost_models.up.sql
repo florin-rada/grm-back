@@ -9,7 +9,7 @@ CREATE TABLE cost_models (
   created_by BIGINT UNSIGNED NOT NULL,
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
-  scope_key VARCHAR(400) NOT NULL,
+  scope_key VARCHAR(400) COLLATE utf8mb4_bin NOT NULL,
   UNIQUE KEY uq_cost_models_scope (scope_key), KEY ix_cost_models_team (team_id), KEY ix_cost_models_runner (runner_id),
   CONSTRAINT ck_cost_models_rate CHECK (rate >= 0),
   CONSTRAINT fk_cm_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE,

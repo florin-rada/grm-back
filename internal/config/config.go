@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/url"
 	"reflect"
 	"strings"
@@ -232,7 +233,7 @@ func (c *Config) Validate() error {
 	} else {
 		c.Cost.minBaseline = d
 	}
-	if c.Cost.AnomalyThresholdPct <= 0 {
+	if !(c.Cost.AnomalyThresholdPct > 0) || math.IsInf(c.Cost.AnomalyThresholdPct, 0) { // also rejects NaN
 		errs = append(errs, errors.New("COST_ANOMALY_THRESHOLD_PCT must be greater than 0"))
 	}
 	if c.Cost.AnomalyBaselineDays <= 0 {
