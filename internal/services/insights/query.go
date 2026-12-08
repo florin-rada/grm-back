@@ -2,6 +2,7 @@ package insights
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/florin-rada/grm-back/internal/apperr"
@@ -76,10 +77,17 @@ func (s *QueryService) List(ctx context.Context, actorID uint64, runnerIDs []uin
 // the runner belongs to. Non-members get 404, which also hides the insight.
 func (s *QueryService) Resolve(ctx context.Context, actorID, insightID uint64) (insight.Insight, error) {
 	in, err := s.repo.Get(ctx, insightID)
+	if errors.Is(err, apperr.ErrNotFound) {
+		return insight.Insight{}, insightNotFound()
+	}
 	if err != nil {
 		return insight.Insight{}, err
 	}
 	if err := s.access.RequireRunner(ctx, actorID, in.RunnerID, team.RoleAdmin); err != nil {
+		if errors.Is(err, apperr.ErrNotFound) {
+			// Same 404 as a missing insight: don't reveal that it exists.
+			return insight.Insight{}, insightNotFound()
+		}
 		return insight.Insight{}, err
 	}
 	ok, err := s.repo.Resolve(ctx, insightID, s.now(), &actorID, insight.ResolutionManual)
@@ -91,3 +99,5 @@ func (s *QueryService) Resolve(ctx context.Context, actorID, insightID uint64) (
 	}
 	return s.repo.Get(ctx, insightID)
 }
+
+func insightNotFound() error { return apperr.Wrap(apperr.ErrNotFound, "insight not found", nil) }

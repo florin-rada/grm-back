@@ -176,9 +176,14 @@ func TestResolve_MemberForbidden403(t *testing.T) {
 	w := e.do(t, member, http.MethodPut, "/api/v1/insights/"+itoa(in.ID)+"/resolve")
 	require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 
-	// A non-member can't even tell the insight exists.
-	w = e.do(t, testutil.User(t, e.db), http.MethodPut, "/api/v1/insights/"+itoa(in.ID)+"/resolve")
+	// A non-member can't even tell the insight exists: the 404 is identical
+	// to the one for an id that doesn't exist.
+	stranger := testutil.User(t, e.db)
+	w = e.do(t, stranger, http.MethodPut, "/api/v1/insights/"+itoa(in.ID)+"/resolve")
 	require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
+	missing := e.do(t, stranger, http.MethodPut, "/api/v1/insights/"+itoa(in.ID+1000)+"/resolve")
+	require.Equal(t, http.StatusNotFound, missing.Code, missing.Body.String())
+	require.JSONEq(t, missing.Body.String(), w.Body.String())
 }
 
 func TestResolve_Admin_SetsManual(t *testing.T) {
