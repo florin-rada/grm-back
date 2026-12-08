@@ -33,11 +33,11 @@ type HTTP struct {
 }
 
 type DB struct {
-	Host         string `env:"HOST,required"`
+	Host         string `env:"HOST,required,notEmpty"`
 	Port         int    `env:"PORT" envDefault:"3306"`
-	User         string `env:"USER,required"`
-	Password     string `env:"PASS,required" secret:"true"`
-	Name         string `env:"NAME,required"`
+	User         string `env:"USER,required,notEmpty"`
+	Password     string `env:"PASS,required,notEmpty" secret:"true"`
+	Name         string `env:"NAME,required,notEmpty"`
 	MaxOpenConns int    `env:"MAX_OPEN_CONNS" envDefault:"20"`
 }
 
@@ -53,7 +53,7 @@ func (d DB) DSN(multiStatements bool) string {
 }
 
 type Session struct {
-	Secret             string        `env:"SECRET,required" secret:"true"`
+	Secret             string        `env:"SECRET,required,notEmpty" secret:"true"`
 	Secure             bool          `env:"SECURE" envDefault:"true"`
 	MaxAge             time.Duration `env:"MAX_AGE" envDefault:"24h"`
 	RevalidateInterval time.Duration `env:"REVALIDATE_INTERVAL" envDefault:"5m"`
@@ -70,11 +70,11 @@ type Keycloak struct {
 
 type GitLab struct {
 	APIURL            string `env:"API_URL" envDefault:"https://gitlab.com/api/v4"`
-	ClientID          string `env:"API_KEY,required"`
-	ClientSecret      string `env:"SECRET_KEY,required" secret:"true"`
+	ClientID          string `env:"API_KEY,required,notEmpty"`
+	ClientSecret      string `env:"SECRET_KEY,required,notEmpty" secret:"true"`
 	AuthURL           string `env:"AUTH_URL"`
 	TokenURL          string `env:"TOKEN_URL"`
-	RedirectURL       string `env:"REDIRECT_URL,required"`
+	RedirectURL       string `env:"REDIRECT_URL,required,notEmpty"`
 	PostLoginRedirect string `env:"POST_LOGIN_REDIRECT" envDefault:"/"`
 }
 

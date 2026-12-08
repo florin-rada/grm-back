@@ -126,3 +126,69 @@ func TestLogValue_RedactsSecrets(t *testing.T) {
 		t.Errorf("slog output has no redaction marker: %s", buf.String())
 	}
 }
+
+func TestLoadFrom_EmptyRequiredValueRejected(t *testing.T) {
+	env := validEnv()
+	env["DB_HOST"] = ""
+	env["GITLAB_REDIRECT_URL"] = ""
+	_, err := LoadFrom(env)
+	if err == nil {
+		t.Fatal("expected error for empty required values")
+	}
+	for _, k := range []string{"DB_HOST", "GITLAB_REDIRECT_URL"} {
+		if !strings.Contains(err.Error(), k) {
+			t.Errorf("error %q does not mention %s", err, k)
+		}
+	}
+}
+
+func TestLoadFrom_KeycloakEnabledRequiresSettings(t *testing.T) {
+	env := without(validEnv(), "KEYCLOAK_HOST", "KEYCLOAK_SECRET")
+	_, err := LoadFrom(env)
+	if err == nil {
+		t.Fatal("expected error when keycloak is enabled without settings")
+	}
+	for _, k := range []string{"KEYCLOAK_HOST", "KEYCLOAK_SECRET"} {
+		if !strings.Contains(err.Error(), k) {
+			t.Errorf("error %q does not mention %s", err, k)
+		}
+	}
+}
+
+func TestLoadFrom_RelativeGitlabAPIURLRejected(t *testing.T) {
+	env := validEnv()
+	env["GITLAB_API_URL"] = "gitlab.example/api/v4"
+	_, err := LoadFrom(env)
+	if err == nil || !strings.Contains(err.Error(), "GITLAB_API_URL") {
+		t.Fatalf("expected GITLAB_API_URL error, got %v", err)
+	}
+}
+
+func TestLoadFrom_GitlabOAuthURLs(t *testing.T) {
+	env := validEnv()
+	env["GITLAB_API_URL"] = "https://gitlab.example.com/api/v4"
+	env["GITLAB_TOKEN_URL"] = "https://sso.example.com/token"
+	cfg, err := LoadFrom(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GitLab.AuthURL != "https://gitlab.example.com/oauth/authorize" {
+		t.Errorf("derived AuthURL = %q", cfg.GitLab.AuthURL)
+	}
+	if cfg.GitLab.TokenURL != "https://sso.example.com/token" {
+		t.Errorf("explicit TokenURL overwritten: %q", cfg.GitLab.TokenURL)
+	}
+}
+
+func TestLogValue_RedactsAllSecrets(t *testing.T) {
+	cfg, err := LoadFrom(validEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := fmt.Sprint(cfg) + fmt.Sprint(slog.Any("c", cfg))
+	for _, s := range []string{"tokens-pass", "0123456789abcdef0123456789abcdef", "kc-secret", "kc-admin-secret", "gl-client-secret"} {
+		if strings.Contains(out, s) {
+			t.Errorf("secret %q leaked in output", s)
+		}
+	}
+}
