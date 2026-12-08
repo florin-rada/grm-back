@@ -11,7 +11,7 @@ import (
 
 // Schema versions this build of the code expects.
 const (
-	ExpectedPublicVersion  uint = 3
+	ExpectedPublicVersion  uint = 4
 	ExpectedPrivateVersion uint = 2
 )
 

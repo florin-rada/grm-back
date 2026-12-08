@@ -16,6 +16,7 @@ import (
 
 	"github.com/florin-rada/grm-back/internal/auth/keycloak"
 	"github.com/florin-rada/grm-back/internal/config"
+	alertsctl "github.com/florin-rada/grm-back/internal/controllers/alerts"
 	authctl "github.com/florin-rada/grm-back/internal/controllers/auth"
 	costctl "github.com/florin-rada/grm-back/internal/controllers/cost"
 	insightsctl "github.com/florin-rada/grm-back/internal/controllers/insights"
@@ -32,6 +33,7 @@ import (
 	"github.com/florin-rada/grm-back/internal/gitlabx"
 	"github.com/florin-rada/grm-back/internal/httpapi"
 	"github.com/florin-rada/grm-back/internal/services/access"
+	alertssvc "github.com/florin-rada/grm-back/internal/services/alerts"
 	costsvc "github.com/florin-rada/grm-back/internal/services/cost"
 	"github.com/florin-rada/grm-back/internal/services/credentials"
 	insightssvc "github.com/florin-rada/grm-back/internal/services/insights"
@@ -116,6 +118,7 @@ func run() error {
 		costctl.NewModels(costsvc.NewModelsService(costsvc.NewModelsRepository(publicDB), accessSvc)),
 		costctl.NewReports(costsvc.NewCalculator(scoper, reportssvc.NewRepository(publicDB), costsvc.NewModelsRepository(publicDB), cfg.Cost)),
 		insightsctl.New(insightssvc.NewQueryService(insightssvc.NewRepository(publicDB), accessSvc, time.Now)),
+		alertsctl.New(alertssvc.NewRulesService(alertssvc.NewRulesRepository(publicDB), accessSvc)),
 		jobsctl.New(jobssvc.NewService(jobssvc.NewRepository(publicDB), accessSvc, scoper)),
 		pipelinesctl.New(pipelinessvc.NewService(pipelinessvc.NewRepository(publicDB), accessSvc)),
 		projectsctl.New(projects),
