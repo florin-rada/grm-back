@@ -14,11 +14,14 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/florin-rada/grm-back/internal/auth/keycloak"
 	"github.com/florin-rada/grm-back/internal/config"
+	authctl "github.com/florin-rada/grm-back/internal/controllers/auth"
 	trackingctl "github.com/florin-rada/grm-back/internal/controllers/tracking"
 	"github.com/florin-rada/grm-back/internal/database"
 	"github.com/florin-rada/grm-back/internal/httpapi"
 	trackingsvc "github.com/florin-rada/grm-back/internal/services/tracking"
+	"github.com/florin-rada/grm-back/internal/services/users"
 )
 
 func main() {
@@ -61,12 +64,16 @@ func run() error {
 	defer close(quit) // stops the expired-session cleanup goroutine
 	store := httpapi.NewSessionStore(privateDB, cfg.Session, quit)
 
+	usersSvc := users.NewService(users.NewRepository(publicDB))
+	registrars := []httpapi.RouteRegistrar{
+		trackingctl.New(trackingsvc.NewRepository(publicDB)),
+	}
+	registrars = append(registrars, authctl.KeycloakRegistrars(cfg.Keycloak, keycloak.NewGocloakClient(cfg.Keycloak), usersSvc)...)
+
 	router := httpapi.NewRouter(httpapi.Deps{
-		Config:   cfg,
-		Sessions: store,
-		Registrars: []httpapi.RouteRegistrar{
-			trackingctl.New(trackingsvc.NewRepository(publicDB)),
-		},
+		Config:     cfg,
+		Sessions:   store,
+		Registrars: registrars,
 	})
 	srv := &http.Server{Addr: cfg.HTTP.Addr, Handler: router, ReadHeaderTimeout: 10 * time.Second}
 
