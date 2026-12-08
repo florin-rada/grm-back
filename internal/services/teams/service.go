@@ -22,6 +22,10 @@ type store interface {
 	Get(ctx context.Context, userID, teamID uint64) (TeamSummary, error)
 	Update(ctx context.Context, actorID, teamID uint64, name, description string) (team.Team, error)
 	Delete(ctx context.Context, actorID, teamID uint64) error
+	ListMembers(ctx context.Context, teamID uint64, limit, offset int) ([]MemberView, int64, error)
+	AddMember(ctx context.Context, actorID, teamID uint64, email string, role team.Role) (MemberView, error)
+	ChangeRole(ctx context.Context, actorID, teamID, userID uint64, role team.Role) error
+	RemoveMember(ctx context.Context, actorID, teamID, userID uint64) error
 }
 
 // Service implements team CRUD. Every method enforces the caller's role itself.
@@ -86,4 +90,37 @@ func (s *Service) Delete(ctx context.Context, actorID, teamID uint64) error {
 		return err
 	}
 	return s.repo.Delete(ctx, actorID, teamID)
+}
+
+// ListMembers lists a team's members to any member.
+func (s *Service) ListMembers(ctx context.Context, actorID, teamID uint64, p httpapi.Page) ([]MemberView, int64, error) {
+	if err := s.access.Require(ctx, actorID, teamID, team.RoleMember); err != nil {
+		return nil, 0, err
+	}
+	return s.repo.ListMembers(ctx, teamID, p.PerPage, p.Offset())
+}
+
+// AddMember adds an existing user by email as member or admin (admin).
+func (s *Service) AddMember(ctx context.Context, actorID, teamID uint64, email string, role team.Role) (MemberView, error) {
+	if role != team.RoleMember && role != team.RoleAdmin {
+		return MemberView{}, apperr.Validation("role must be member or admin")
+	}
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return MemberView{}, apperr.Validation("email is required")
+	}
+	return s.repo.AddMember(ctx, actorID, teamID, email, role)
+}
+
+// ChangeRole changes a member's role; role owner transfers ownership (owner only).
+func (s *Service) ChangeRole(ctx context.Context, actorID, teamID, userID uint64, role team.Role) error {
+	if !role.AtLeast(team.RoleMember) {
+		return apperr.Validation("unknown role")
+	}
+	return s.repo.ChangeRole(ctx, actorID, teamID, userID, role)
+}
+
+// RemoveMember removes a member (admin), or lets a member leave.
+func (s *Service) RemoveMember(ctx context.Context, actorID, teamID, userID uint64) error {
+	return s.repo.RemoveMember(ctx, actorID, teamID, userID)
 }

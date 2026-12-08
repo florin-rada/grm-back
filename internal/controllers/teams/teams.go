@@ -19,6 +19,10 @@ type service interface {
 	Get(ctx context.Context, actorID, teamID uint64) (svc.TeamSummary, error)
 	Update(ctx context.Context, actorID, teamID uint64, name, description string) (team.Team, error)
 	Delete(ctx context.Context, actorID, teamID uint64) error
+	ListMembers(ctx context.Context, actorID, teamID uint64, p httpapi.Page) ([]svc.MemberView, int64, error)
+	AddMember(ctx context.Context, actorID, teamID uint64, email string, role team.Role) (svc.MemberView, error)
+	ChangeRole(ctx context.Context, actorID, teamID, userID uint64, role team.Role) error
+	RemoveMember(ctx context.Context, actorID, teamID, userID uint64) error
 }
 
 // Controller handles /teams.
@@ -37,6 +41,11 @@ func (t *Controller) Register(_, authed *gin.RouterGroup) {
 	authed.GET("/teams/:id", access.RequireTeamRole(t.access, team.RoleMember, "id"), t.get)
 	authed.PUT("/teams/:id", access.RequireTeamRole(t.access, team.RoleAdmin, "id"), t.update)
 	authed.DELETE("/teams/:id", access.RequireTeamRole(t.access, team.RoleOwner, "id"), t.remove)
+	authed.GET("/teams/:id/members", access.RequireTeamRole(t.access, team.RoleMember, "id"), t.listMembers)
+	authed.POST("/teams/:id/members", access.RequireTeamRole(t.access, team.RoleAdmin, "id"), t.addMember)
+	authed.PUT("/teams/:id/members/:user_id", access.RequireTeamRole(t.access, team.RoleAdmin, "id"), t.changeRole)
+	// Members may remove themselves, so the service decides the role rule.
+	authed.DELETE("/teams/:id/members/:user_id", access.RequireTeamRole(t.access, team.RoleMember, "id"), t.removeMember)
 }
 
 type teamRequest struct {
@@ -112,6 +121,104 @@ func (t *Controller) remove(c *gin.Context) {
 		return
 	}
 	if err := t.svc.Delete(c.Request.Context(), httpapi.UserID(c), id); err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (t *Controller) listMembers(c *gin.Context) {
+	id, err := httpapi.ParseID(c, "id")
+	if err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	p, err := httpapi.ParsePage(c)
+	if err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	items, total, err := t.svc.ListMembers(c.Request.Context(), httpapi.UserID(c), id, p)
+	if err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	httpapi.List(c, items, total, p)
+}
+
+type addMemberRequest struct {
+	Email string `json:"email"`
+	Role  string `json:"role"`
+}
+
+func (t *Controller) addMember(c *gin.Context) {
+	id, err := httpapi.ParseID(c, "id")
+	if err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	var req addMemberRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	role, err := team.ParseRole(req.Role)
+	if err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	mv, err := t.svc.AddMember(c.Request.Context(), httpapi.UserID(c), id, req.Email, role)
+	if err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	httpapi.OK(c, http.StatusCreated, mv)
+}
+
+type roleRequest struct {
+	Role string `json:"role"`
+}
+
+func (t *Controller) changeRole(c *gin.Context) {
+	id, err := httpapi.ParseID(c, "id")
+	if err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	userID, err := httpapi.ParseID(c, "user_id")
+	if err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	var req roleRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	role, err := team.ParseRole(req.Role)
+	if err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	if err := t.svc.ChangeRole(c.Request.Context(), httpapi.UserID(c), id, userID, role); err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (t *Controller) removeMember(c *gin.Context) {
+	id, err := httpapi.ParseID(c, "id")
+	if err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	userID, err := httpapi.ParseID(c, "user_id")
+	if err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	if err := t.svc.RemoveMember(c.Request.Context(), httpapi.UserID(c), id, userID); err != nil {
 		httpapi.Fail(c, err)
 		return
 	}
