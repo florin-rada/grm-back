@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,10 +13,6 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
-
-	"github.com/golang-migrate/migrate/v4"
-	migratemysql "github.com/golang-migrate/migrate/v4/database/mysql"
-	"github.com/golang-migrate/migrate/v4/source/iofs"
 
 	"github.com/florin-rada/grm-back/internal/config"
 	"github.com/florin-rada/grm-back/internal/database"
@@ -129,45 +124,19 @@ func runOne(ctx context.Context, name string, cfg config.DB, m migrationsFS, arg
 		err = database.Migrate(ctx, db, m.fsys, m.path, database.Down, args.steps)
 	case "version":
 		var v uint
-		var dirty bool
-		if v, dirty, err = version(ctx, db, m); err == nil {
-			fmt.Printf("%s: version %d dirty=%t\n", name, v, dirty)
+		var dirty, applied bool
+		if v, dirty, applied, err = database.Version(ctx, db); err == nil {
+			if applied {
+				fmt.Printf("%s: version %d dirty=%t\n", name, v, dirty)
+			} else {
+				fmt.Printf("%s: no migrations applied\n", name)
+			}
 		}
 	}
 	if err == nil && args.cmd != "version" {
 		fmt.Printf("%s: %s done\n", name, args.cmd)
 	}
 	return err
-}
-
-func version(ctx context.Context, db *sql.DB, m migrationsFS) (uint, bool, error) {
-	src, err := iofs.New(m.fsys, m.path)
-	if err != nil {
-		return 0, false, err
-	}
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		_ = src.Close()
-		return 0, false, err
-	}
-	drv, err := migratemysql.WithConnection(ctx, conn, &migratemysql.Config{})
-	if err != nil {
-		_ = conn.Close()
-		_ = src.Close()
-		return 0, false, err
-	}
-	mg, err := migrate.NewWithInstance("iofs", src, "mysql", drv)
-	if err != nil {
-		_ = drv.Close()
-		_ = src.Close()
-		return 0, false, err
-	}
-	defer mg.Close()
-	v, dirty, err := mg.Version()
-	if errors.Is(err, migrate.ErrNilVersion) {
-		return 0, false, nil
-	}
-	return v, dirty, err
 }
 
 func setAdmin(ctx context.Context, cfg config.DB, grant bool, email string) error {
