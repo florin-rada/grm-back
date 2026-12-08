@@ -3,46 +3,61 @@
 package database_test
 
 import (
+	"context"
 	"testing"
 
-	"github.com/florin-rada/grm-back/internal/config"
+	"github.com/stretchr/testify/require"
+
 	"github.com/florin-rada/grm-back/internal/database"
+	"github.com/florin-rada/grm-back/internal/testutil"
 	"github.com/florin-rada/grm-back/migrations"
 )
 
-// TODO(task 4): switch to testutil's throwaway database. Until then this runs
-// against the database in the DB_* environment, which must be empty.
-func TestMigrateUpDownUp(t *testing.T) {
-	cfg, err := config.LoadDB()
-	if err != nil {
-		t.Skip("database env not set:", err)
-	}
-	db, err := database.OpenSQL(cfg.PublicDB, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx := t.Context()
+func TestMain(m *testing.M) { testutil.Main(m) }
 
-	if err := database.RequireVersion(db, database.ExpectedPublicVersion); err == nil {
-		t.Fatal("expected error before migrating")
-	}
-	for range 2 { // second Up is a no-op
-		if err := database.Migrate(ctx, db, migrations.Public, "public", database.Up, 0); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := database.RequireVersion(db, database.ExpectedPublicVersion); err != nil {
-		t.Fatal(err)
-	}
+func TestMigrations_UpDownUp(t *testing.T) {
+	db := testutil.NewDB(t) // already migrated up
+	ctx := context.Background()
+	require.NoError(t, database.RequireVersion(db.PublicSQL, database.ExpectedPublicVersion))
+	require.NoError(t, database.Migrate(ctx, db.PublicSQL, migrations.Public, "public", database.Down, 0))
+	require.Error(t, database.RequireVersion(db.PublicSQL, database.ExpectedPublicVersion))
+	require.NoError(t, database.Migrate(ctx, db.PublicSQL, migrations.Public, "public", database.Up, 0))
 	var n int
-	if err := db.QueryRow("SELECT COUNT(*) FROM offers WHERE is_default_offer").Scan(&n); err != nil || n != 1 {
-		t.Fatalf("default offer count = %d, err = %v", n, err)
-	}
-	if err := database.Migrate(ctx, db, migrations.Public, "public", database.Down, 0); err != nil {
-		t.Fatal(err)
-	}
-	if err := database.Migrate(ctx, db, migrations.Public, "public", database.Up, 0); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, db.PublicSQL.QueryRow("SELECT COUNT(*) FROM offers WHERE is_default_offer").Scan(&n))
+	require.Equal(t, 1, n)
+}
+
+func TestRequireVersion_Dirty(t *testing.T) {
+	db := testutil.NewDB(t)
+	_, err := db.PublicSQL.Exec("UPDATE schema_migrations SET dirty=1")
+	require.NoError(t, err)
+	err = database.RequireVersion(db.PublicSQL, database.ExpectedPublicVersion)
+	require.ErrorContains(t, err, "dirty")
+}
+
+func TestRequireVersion_Missing(t *testing.T) {
+	empty := testutil.NewEmptyDB(t)
+	err := database.RequireVersion(empty, database.ExpectedPublicVersion)
+	require.ErrorContains(t, err, "migrate up")
+}
+
+func TestVersion_ReportsApplied(t *testing.T) {
+	ctx := context.Background()
+	db := testutil.NewDB(t)
+	version, dirty, applied, err := database.Version(ctx, db.PublicSQL)
+	require.NoError(t, err)
+	require.True(t, applied)
+	require.EqualValues(t, 1, version)
+	require.False(t, dirty)
+
+	_, _, applied, err = database.Version(ctx, testutil.NewEmptyDB(t))
+	require.NoError(t, err)
+	require.False(t, applied)
+}
+
+func TestOffers_SecondDefaultRejected(t *testing.T) {
+	db := testutil.NewDB(t)
+	_, err := db.PublicSQL.Exec("INSERT INTO offers (name, max_runners, currency, is_default_offer) VALUES ('second', 1, 'EUR', TRUE)")
+	require.Error(t, err)
+	require.ErrorContains(t, err, "Duplicate entry")
 }
