@@ -10,6 +10,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/florin-rada/grm-back/internal/apperr"
+	"github.com/florin-rada/grm-back/internal/config"
 	"github.com/florin-rada/grm-back/internal/models/costmodel"
 	"github.com/florin-rada/grm-back/internal/models/job"
 	"github.com/florin-rada/grm-back/internal/models/report"
@@ -68,11 +69,12 @@ type Calculator struct {
 	scoper *reports.Scoper
 	repo   *reports.Repository
 	models *ModelsRepository
+	cfg    config.Cost
 }
 
-// NewCalculator returns a Calculator.
-func NewCalculator(s *reports.Scoper, r *reports.Repository, m *ModelsRepository) *Calculator {
-	return &Calculator{scoper: s, repo: r, models: m}
+// NewCalculator returns a Calculator; cfg supplies the anomaly settings.
+func NewCalculator(s *reports.Scoper, r *reports.Repository, m *ModelsRepository, cfg config.Cost) *Calculator {
+	return &Calculator{scoper: s, repo: r, models: m, cfg: cfg}
 }
 
 // Rates resolves the model of every given runner. The map has an entry per
@@ -278,25 +280,23 @@ func (c *Calculator) label(ctx context.Context, groupBy string, accs map[string]
 	return nil
 }
 
-// Trends returns the cost per time bucket over [Truncate(from), to), dense,
-// with every currency seen in the range in every point.
-func (c *Calculator) Trends(ctx context.Context, actorID uint64, f report.Filter) ([]TrendPoint, error) {
-	ids, err := c.scoper.ScopeRunners(ctx, actorID, f)
-	if err != nil {
-		return nil, err
-	}
-	var rows []reports.AggRow
-	rates := map[uint64]RunnerRate{}
-	if len(ids) > 0 {
-		if rates, _, err = c.Rates(ctx, ids); err != nil {
-			return nil, err
-		}
-		if rows, err = c.aggregate(ctx, ids, f, reports.GroupRunner, reports.GroupBucket); err != nil {
-			return nil, err
-		}
-	}
+// bucketCosts prices the jobs of the given runners per bucket of f (f.From,
+// f.To and f.Bucket are used as given). It also returns the currencies seen.
+// Runners without a model are skipped.
+func (c *Calculator) bucketCosts(ctx context.Context, ids []uint64, f report.Filter) (map[time.Time]*Moneys, map[string]struct{}, error) {
 	byBucket := map[time.Time]*Moneys{}
 	currencies := map[string]struct{}{}
+	if len(ids) == 0 {
+		return byBucket, currencies, nil
+	}
+	rates, _, err := c.Rates(ctx, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := c.aggregate(ctx, ids, f, reports.GroupRunner, reports.GroupBucket)
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, row := range rows {
 		rate := rates[row.RunnerID]
 		if !rate.Priced {
@@ -310,6 +310,66 @@ func (c *Calculator) Trends(ctx context.Context, actorID uint64, f report.Filter
 			byBucket[k] = m
 		}
 		m.Add(rate.Model.Currency, costOfDec(decimal.NewFromFloat(row.DurationSeconds), rate.Model.Rate))
+	}
+	return byBucket, currencies, nil
+}
+
+// Anomalies reports the days of [from, to) whose cost, per currency, is
+// anomalously above the mean of the preceding baseline days (ADR-0010). The
+// baseline reaches back before from; days without jobs count as zero.
+func (c *Calculator) Anomalies(ctx context.Context, actorID uint64, f report.Filter) ([]Anomaly, error) {
+	out := []Anomaly{}
+	ids, err := c.scoper.ScopeRunners(ctx, actorID, f) // authorization uses the user's filter
+	if err != nil || len(ids) == 0 {
+		return out, err
+	}
+	n := c.cfg.AnomalyBaselineDays
+	qf := f
+	qf.Bucket = report.BucketDay
+	from := report.BucketDay.Truncate(f.From)
+	qf.From = from.AddDate(0, 0, -n) // the widened window skips Filter.Validate on purpose
+	byDay, currencies, err := c.bucketCosts(ctx, ids, qf)
+	if err != nil {
+		return nil, err
+	}
+	curs := make([]string, 0, len(currencies))
+	for cur := range currencies {
+		curs = append(curs, cur)
+	}
+	for _, cur := range curs {
+		var series []DailyCost
+		for t := qf.From; t.Before(f.To); t = t.AddDate(0, 0, 1) {
+			amt := decimal.Zero
+			if m := byDay[t]; m != nil {
+				for _, mo := range *m {
+					if mo.Currency == cur {
+						amt = mo.Amount
+					}
+				}
+			}
+			series = append(series, DailyCost{Day: t, Amount: amt})
+		}
+		out = append(out, DetectAnomalies(series, cur, from, n, c.cfg.AnomalyThresholdPct, c.cfg.MinBaseline())...)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].Day.Equal(out[j].Day) {
+			return out[i].Day.Before(out[j].Day)
+		}
+		return out[i].Currency < out[j].Currency
+	})
+	return out, nil
+}
+
+// Trends returns the cost per time bucket over [Truncate(from), to), dense,
+// with every currency seen in the range in every point.
+func (c *Calculator) Trends(ctx context.Context, actorID uint64, f report.Filter) ([]TrendPoint, error) {
+	ids, err := c.scoper.ScopeRunners(ctx, actorID, f)
+	if err != nil {
+		return nil, err
+	}
+	byBucket, currencies, err := c.bucketCosts(ctx, ids, f)
+	if err != nil {
+		return nil, err
 	}
 	pts := []TrendPoint{}
 	for t := f.Bucket.Truncate(f.From); t.Before(f.To); t = reports.NextBucket(f.Bucket, t) {

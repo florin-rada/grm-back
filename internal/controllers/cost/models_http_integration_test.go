@@ -67,7 +67,7 @@ func newEnv(t *testing.T) *env {
 			auth.NewGitLabController(cfg, oauth, usersSvc, creds, factory),
 			costctl.NewModels(costsvc.NewModelsService(costsvc.NewModelsRepository(db.Public), acc)),
 			costctl.NewReports(costsvc.NewCalculator(reportssvc.NewScoper(acc, reportssvc.NewRepository(db.Public)),
-				reportssvc.NewRepository(db.Public), costsvc.NewModelsRepository(db.Public))),
+				reportssvc.NewRepository(db.Public), costsvc.NewModelsRepository(db.Public), testutil.CostConfig(t))),
 		},
 	})
 	return &env{h: h, db: db.Public}
@@ -266,4 +266,20 @@ func TestTopLists_LimitBounds(t *testing.T) {
 			require.Empty(t, out)
 		}
 	}
+}
+
+func TestAnomalies_EmptyScopeIsEmptyArray(t *testing.T) {
+	e := newEnv(t)
+	u := testutil.User(t, e.db)
+	w := e.do(t, u, http.MethodGet, "/api/v1/reports/cost/anomalies", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var out struct {
+		Data json.RawMessage `json:"data"`
+	}
+	decode(t, w, &out)
+	if len(out.Data) == 0 { // the envelope may be the bare array
+		require.JSONEq(t, "[]", w.Body.String())
+		return
+	}
+	require.JSONEq(t, "[]", string(out.Data))
 }

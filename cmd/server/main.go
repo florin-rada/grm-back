@@ -112,7 +112,7 @@ func run() error {
 		teamsctl.New(teamsSvc, accessSvc),
 		runnersctl.New(runnerssvc.NewService(runnerssvc.NewRepository(publicDB), accessSvc, factory, teamsSvc)),
 		costctl.NewModels(costsvc.NewModelsService(costsvc.NewModelsRepository(publicDB), accessSvc)),
-		costctl.NewReports(costsvc.NewCalculator(scoper, reportssvc.NewRepository(publicDB), costsvc.NewModelsRepository(publicDB))),
+		costctl.NewReports(costsvc.NewCalculator(scoper, reportssvc.NewRepository(publicDB), costsvc.NewModelsRepository(publicDB), cfg.Cost)),
 		jobsctl.New(jobssvc.NewService(jobssvc.NewRepository(publicDB), accessSvc, scoper)),
 		pipelinesctl.New(pipelinessvc.NewService(pipelinessvc.NewRepository(publicDB), accessSvc)),
 		projectsctl.New(projects),

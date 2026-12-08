@@ -19,6 +19,7 @@ type calculator interface {
 	Trends(ctx context.Context, actorID uint64, f report.Filter) ([]svc.TrendPoint, error)
 	TopJobs(ctx context.Context, actorID uint64, f report.Filter, limit int) (map[string][]svc.JobCost, error)
 	TopRunners(ctx context.Context, actorID uint64, f report.Filter, limit int) (map[string][]svc.RunnerCost, error)
+	Anomalies(ctx context.Context, actorID uint64, f report.Filter) ([]svc.Anomaly, error)
 }
 
 // ReportsController handles /reports/cost*.
@@ -33,6 +34,25 @@ func (r *ReportsController) Register(_, authed *gin.RouterGroup) {
 	authed.GET("/reports/cost/trends", r.trends)
 	authed.GET("/reports/cost/top_jobs", r.topJobs)
 	authed.GET("/reports/cost/top_runners", r.topRunners)
+	authed.GET("/reports/cost/anomalies", r.anomalies)
+}
+
+// anomalies serves GET /reports/cost/anomalies: days of [from, to) whose daily
+// cost, per currency, exceeds the mean of the preceding baseline days by more
+// than the configured threshold. Always day buckets; unpriced runners are
+// excluded.
+func (r *ReportsController) anomalies(c *gin.Context) {
+	f, err := httpapi.ParseFilter(c, time.Now().UTC())
+	if err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	out, err := r.calc.Anomalies(c.Request.Context(), httpapi.UserID(c), f)
+	if err != nil {
+		httpapi.Fail(c, err)
+		return
+	}
+	httpapi.OK(c, http.StatusOK, out)
 }
 
 // breakdown serves GET /reports/cost?group_by=runner|team|project|tag|none
