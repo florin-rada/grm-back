@@ -152,3 +152,13 @@ func (r *Repository) List(ctx context.Context, runnerIDs []uint64, f ListFilter,
 	err := q.Order("detected_at DESC, id DESC").Limit(p.PerPage).Offset(p.Offset()).Find(&out).Error
 	return out, total, err
 }
+
+// Get returns the insight with the given id, or ErrNotFound.
+func (r *Repository) Get(ctx context.Context, id uint64) (insight.Insight, error) {
+	var in insight.Insight
+	err := r.db.WithContext(ctx).Take(&in, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return insight.Insight{}, apperr.Wrap(apperr.ErrNotFound, "insight not found", nil)
+	}
+	return in, err
+}
