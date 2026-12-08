@@ -52,5 +52,7 @@ func CostOf(durationSeconds float64, rate decimal.Decimal) decimal.Decimal {
 }
 
 func costOfDec(seconds, rate decimal.Decimal) decimal.Decimal {
-	return seconds.Div(decimal.NewFromInt(60)).Mul(rate)
+	// Multiply first: seconds×rate is exact, and dividing last keeps an
+	// exact half cent (20 s at 0.015/min = 0.005) from landing just below it.
+	return seconds.Mul(rate).Div(decimal.NewFromInt(60))
 }

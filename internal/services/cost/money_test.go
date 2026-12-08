@@ -13,6 +13,11 @@ import (
 func TestCostOf(t *testing.T) {
 	got := cost.CostOf(90, decimal.RequireFromString("0.5"))
 	require.True(t, got.Equal(decimal.RequireFromString("0.75")), got.String())
+
+	// An exact half cent must round up, not fall just below it.
+	b, err := json.Marshal(cost.Money{Currency: "USD", Amount: cost.CostOf(20, decimal.RequireFromString("0.015"))})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"currency":"USD","amount":"0.01"}`, string(b))
 }
 
 func TestMoneyJSON_Rounding(t *testing.T) {

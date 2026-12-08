@@ -3,6 +3,7 @@ package cost
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -205,7 +206,7 @@ func (c *Calculator) Breakdown(ctx context.Context, actorID uint64, f report.Fil
 				touch(fmt.Sprint(row.ProjectID), row.ProjectID).add(row, rate, price)
 			}
 		case GroupByTag:
-			tags := meta.Tags
+			tags := slices.Compact(slices.Sorted(slices.Values(meta.Tags)))
 			if len(tags) == 0 {
 				tags = []string{reports.Untagged}
 			}
