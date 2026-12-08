@@ -43,6 +43,10 @@ func TestDetectAnomalies(t *testing.T) {
 		got := DetectAnomalies(dailySeries(start, "0.5", "0.5", "0.5", "0.5", "0.5", "0.5", "0.5", "5.00"), "USD", from, 7, 50, one)
 		require.Empty(t, got)
 	})
+	t.Run("baseline exactly at minimum is not evaluated", func(t *testing.T) {
+		got := DetectAnomalies(dailySeries(start, "1", "1", "1", "1", "1", "1", "1", "5.00"), "USD", from, 7, 50, one)
+		require.Empty(t, got)
+	})
 	t.Run("zero baseline never divides", func(t *testing.T) {
 		got := DetectAnomalies(dailySeries(start, "0", "0", "0", "0", "0", "0", "0", "5.00"), "USD", from, 7, 50, decimal.Zero)
 		require.Empty(t, got)

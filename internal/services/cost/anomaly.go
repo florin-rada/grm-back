@@ -23,7 +23,7 @@ type Anomaly struct {
 
 // DetectAnomalies flags the days of series on or after from whose cost exceeds
 // the mean of the baselineDays days right before them (a rolling window) by
-// more than thresholdPct percent. A day with a mean below minBaseline is never
+// more than thresholdPct percent. A day whose mean is not above minBaseline is never
 // flagged, which also rules out dividing by zero. series must be dense (one
 // entry per day, zeros included) and start at from - baselineDays. Everything
 // is decimal; only the displayed PctAbove is a float64, rounded to 2 decimals.
@@ -45,7 +45,7 @@ func DetectAnomalies(series []DailyCost, currency string, from time.Time, baseli
 			sum = sum.Add(p.Amount)
 		}
 		mean := sum.Div(n)
-		if mean.IsZero() || mean.LessThan(minBaseline) {
+		if mean.IsZero() || !mean.GreaterThan(minBaseline) { // ADR-0010: mean > min
 			continue
 		}
 		pct := d.Amount.Sub(mean).Div(mean).Mul(hundred)
