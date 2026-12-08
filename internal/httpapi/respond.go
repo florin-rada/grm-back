@@ -64,9 +64,12 @@ func mapError(err error) (int, errorBody) {
 		return ae.Status, errorBody{Code: ae.Code, Message: ae.Message}
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		return http.StatusNotFound, errorBody{Code: apperr.ErrNotFound.Code, Message: apperr.ErrNotFound.Message}
-	case errors.As(err, &ve), errors.As(err, &se), errors.As(err, &ue),
-		errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+	case errors.As(err, &ve), errors.As(err, &se), errors.As(err, &ue):
 		return apperr.ErrValidation.Status, errorBody{Code: apperr.ErrValidation.Code, Message: err.Error()}
+	// Only the bare sentinels returned by json.Decoder for an empty or cut-off
+	// body count as client errors; a wrapped EOF (driver, network) stays a 500.
+	case err == io.EOF, err == io.ErrUnexpectedEOF: //nolint:errorlint // identity check on purpose
+		return apperr.ErrValidation.Status, errorBody{Code: apperr.ErrValidation.Code, Message: "request body is empty or truncated"}
 	}
 	return http.StatusInternalServerError, errorBody{Code: "internal", Message: "internal error"}
 }

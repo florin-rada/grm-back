@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -34,13 +35,15 @@ type Deps struct {
 func NewRouter(d Deps) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Recovery(), requestLog())
-	r.Use(cors.New(cors.Config{
-		AllowOrigins:     d.Config.HTTP.CORSOrigins,
-		AllowCredentials: true,
-		AllowMethods:     []string{"GET", "PUT", "POST", "DELETE", "PATCH", "OPTIONS", "HEAD"},
-		AllowHeaders:     []string{"Content-Type", "Content-Length", "Accept-Encoding", "Authorization", "Cache-Control", "Private-Token"},
-		MaxAge:           12 * time.Hour,
-	}))
+	if len(d.Config.HTTP.CORSOrigins) > 0 { // cors.New panics on an empty origin list
+		r.Use(cors.New(cors.Config{
+			AllowOrigins:     d.Config.HTTP.CORSOrigins,
+			AllowCredentials: true,
+			AllowMethods:     []string{"GET", "PUT", "POST", "DELETE", "PATCH", "OPTIONS", "HEAD"},
+			AllowHeaders:     []string{"Content-Type", "Content-Length", "Accept-Encoding", "Authorization", "Cache-Control", "Private-Token"},
+			MaxAge:           12 * time.Hour,
+		}))
+	}
 	r.Use(sessions.Sessions(SessionName, d.Sessions))
 
 	public := r.Group("/api/v1")
@@ -67,16 +70,50 @@ func NewRouter(d Deps) *gin.Engine {
 // non-API paths.
 func serveSPA(r *gin.Engine, dir string) {
 	fs := http.Dir(dir)
+	index := filepath.Join(dir, "index.html")
 	r.NoRoute(func(c *gin.Context) {
 		p := c.Request.URL.Path
-		if strings.HasPrefix(p, "/api/") || (c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead) {
+		if p == "/api" || strings.HasPrefix(p, "/api/") ||
+			(c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead) {
 			Fail(c, errNotFoundRoute)
 			return
 		}
-		if st, err := os.Stat(filepath.Join(dir, filepath.FromSlash(filepath.Clean("/"+p)))); err == nil && !st.IsDir() {
-			c.FileFromFS(p, fs)
+		if hasDotDot(p) { // traversal attempt: never resolve, answer like any unknown route
+			Fail(c, errNotFoundRoute)
 			return
 		}
-		c.File(filepath.Join(dir, "index.html"))
+		clean := path.Clean("/" + p)
+		if !hasDotSegment(clean) {
+			if st, err := os.Stat(filepath.Join(dir, filepath.FromSlash(clean))); err == nil && !st.IsDir() {
+				c.FileFromFS(clean, fs)
+				return
+			}
+		}
+		if _, err := os.Stat(index); err != nil {
+			Fail(c, errNotFoundRoute)
+			return
+		}
+		c.File(index)
 	})
+}
+
+// hasDotDot reports whether the raw path has a ".." segment.
+func hasDotDot(p string) bool {
+	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// hasDotSegment reports whether any segment of a cleaned slash path starts
+// with "." (dotfiles such as .env are never served).
+func hasDotSegment(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if strings.HasPrefix(seg, ".") {
+			return true
+		}
+	}
+	return false
 }
