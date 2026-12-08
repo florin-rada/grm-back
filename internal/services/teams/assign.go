@@ -70,6 +70,12 @@ func userInRunnerTeams(tx *gorm.DB, runnerID, userID, exceptTeam uint64) (bool, 
 // also a member of a team the runner belongs to). With tx == nil it runs in
 // its own transaction, retried on deadlock. With a caller tx it runs inside
 // it and neither commits nor retries; the caller owns both.
+//
+// The checks use locking reads on team_runners/team_members; under REPEATABLE
+// READ their gap locks can deadlock with concurrent assignments of other
+// runners to other teams (MySQL error 1213). That is expected and harmless
+// when the transaction is retried, so a caller passing its own tx MUST run
+// that tx with database.WithTxRetry (and keep it free of outside side effects).
 func (s *Service) AssignRunner(ctx context.Context, tx *gorm.DB, actorID, teamID, runnerID uint64, shared bool) error {
 	return s.AssignRunnerWith(ctx, tx, actorID, teamID, runnerID, shared, AssignOptions{})
 }
