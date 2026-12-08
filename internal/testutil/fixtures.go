@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/florin-rada/grm-back/internal/models/costmodel"
+	"github.com/florin-rada/grm-back/internal/models/insight"
 	"github.com/florin-rada/grm-back/internal/models/job"
 	"github.com/florin-rada/grm-back/internal/models/pipeline"
 	"github.com/florin-rada/grm-back/internal/models/project"
@@ -177,4 +178,26 @@ func CostModel(t *testing.T, db *gorm.DB, mut ...func(*costmodel.CostModel)) cos
 	require.NoError(t, db.Create(&m).Error)
 	require.NoError(t, db.First(&m, m.ID).Error)
 	return m
+}
+
+// Insight inserts an open idle insight for r with details {"value": 1}; mut can
+// change it (e.g. Type, ResolvedAt, Resolution).
+func Insight(t *testing.T, db *gorm.DB, r runner.Runner, mut ...func(*insight.Insight)) insight.Insight {
+	t.Helper()
+	now := nowMs()
+	in := insight.Insight{
+		RunnerID:    r.ID,
+		Type:        insight.TypeIdle,
+		Severity:    insight.SeverityWarning,
+		Description: "runner is idle",
+		Details:     insight.JSONMap{"value": 1},
+		DetectedAt:  now,
+		LastSeenAt:  now,
+	}
+	for _, m := range mut {
+		m(&in)
+	}
+	require.NoError(t, db.Create(&in).Error)
+	require.NoError(t, db.First(&in, in.ID).Error)
+	return in
 }
