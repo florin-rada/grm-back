@@ -74,16 +74,29 @@ func (r *Repository) LastManualResolve(ctx context.Context) (map[RunnerType]time
 	return out, nil
 }
 
-// Insert stores a new open insight. A second open insight for the same
-// (runner, type) returns apperr.ErrConflict.
-func (r *Repository) Insert(ctx context.Context, in insight.Insight) error {
+// OpenFor returns the open insight of (runnerID, typ), or nil if there is none.
+func (r *Repository) OpenFor(ctx context.Context, runnerID uint64, typ insight.Type) (*insight.Insight, error) {
+	var in insight.Insight
+	err := r.db.WithContext(ctx).Where("runner_id = ? AND type = ? AND resolved_at IS NULL", runnerID, typ).Take(&in).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &in, nil
+}
+
+// Insert stores a new open insight and returns its id. A second open insight
+// for the same (runner, type) returns apperr.ErrConflict.
+func (r *Repository) Insert(ctx context.Context, in insight.Insight) (uint64, error) {
 	if err := r.db.WithContext(ctx).Create(&in).Error; err != nil {
 		if isDuplicate(err) {
-			return apperr.Wrap(apperr.ErrConflict, "an open insight of this type already exists for the runner", err)
+			return 0, apperr.Wrap(apperr.ErrConflict, "an open insight of this type already exists for the runner", err)
 		}
-		return err
+		return 0, err
 	}
-	return nil
+	return in.ID, nil
 }
 
 // Touch refreshes an open insight; resolved rows are left untouched.

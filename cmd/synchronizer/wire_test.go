@@ -35,15 +35,15 @@ func testConfig(t *testing.T) *config.Config {
 	return cfg
 }
 
-func TestBuild_RegistersSyncTask(t *testing.T) {
+func TestBuild_RegistersTasks(t *testing.T) {
 	a, err := buildWith(testConfig(t), nil, nil, quietLogger())
 	if err != nil {
 		t.Fatalf("buildWith: %v", err)
 	}
-	if a.Scheduler == nil || a.Sync == nil || a.FailureReporter == nil {
+	if a.Scheduler == nil || a.Sync == nil || a.FailureReporter == nil || a.Insights == nil {
 		t.Fatalf("app not fully wired: %+v", a)
 	}
-	if got, want := a.Scheduler.Names(), []string{"sync"}; !slices.Equal(got, want) {
+	if got, want := a.Scheduler.Names(), []string{"sync", "insights"}; !slices.Equal(got, want) {
 		t.Fatalf("registered tasks = %v, want %v", got, want)
 	}
 }

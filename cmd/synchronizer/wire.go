@@ -13,15 +13,18 @@ import (
 	"github.com/florin-rada/grm-back/internal/database"
 	"github.com/florin-rada/grm-back/internal/gitlabx"
 	"github.com/florin-rada/grm-back/internal/scheduler"
+	"github.com/florin-rada/grm-back/internal/services/cost"
 	"github.com/florin-rada/grm-back/internal/services/credentials"
+	"github.com/florin-rada/grm-back/internal/services/insights"
+	"github.com/florin-rada/grm-back/internal/services/reports"
 	"github.com/florin-rada/grm-back/internal/services/syncer"
 )
 
-// app is the wired synchronizer. Phase 08 replaces FailureReporter with the
-// database implementation and adds tasks.
+// app is the wired synchronizer.
 type app struct {
 	Scheduler       *scheduler.Scheduler
 	Sync            *syncer.Service
+	Insights        *insights.Service
 	FailureReporter syncer.FailureReporter
 }
 
@@ -50,8 +53,16 @@ func buildWith(cfg *config.Config, publicDB, privateDB *gorm.DB, log *slog.Logge
 	oauthCfg := gitlabx.OAuthConfig(cfg.GitLab)
 	factory := gitlabx.NewClientFactory(credsRepo, oauthCfg, time.Now)
 
-	fr := syncer.LogFailureReporter{Logger: log}
+	insightsRepo := insights.NewRepository(publicDB)
+	fr := insights.NewDBFailureReporter(insightsRepo, time.Now, log)
 	svc := syncer.NewService(syncer.NewRepository(publicDB), factory, fr, cfg.Sync, time.Now, log)
+
+	// Rates needs only the reports repository and the models repository; the
+	// scoper (user access) is unused, so it is nil here.
+	reportsRepo := reports.NewRepository(publicDB)
+	calc := cost.NewCalculator(nil, reportsRepo, cost.NewModelsRepository(publicDB), cfg.Cost)
+	insightsSvc := insights.NewService(insightsRepo,
+		insights.NewFactsLoader(publicDB, reportsRepo, calc), cfg.Insights, time.Now, log)
 
 	sched := scheduler.New(log)
 	if err := sched.Add(scheduler.Task{
@@ -74,7 +85,23 @@ func buildWith(cfg *config.Config, publicDB, privateDB *gorm.DB, log *slog.Logge
 	}); err != nil {
 		return nil, err
 	}
-	return &app{Scheduler: sched, Sync: svc, FailureReporter: fr}, nil
+	if err := sched.Add(scheduler.Task{
+		Name:     "insights",
+		Interval: cfg.Insights.Interval,
+		Run: func(ctx context.Context) error {
+			r, err := insightsSvc.Run(ctx)
+			log.Info("insights run finished",
+				"opened", r.Opened,
+				"updated", r.Updated,
+				"auto_resolved", r.AutoResolved,
+				"snoozed", r.Snoozed,
+			)
+			return err
+		},
+	}); err != nil {
+		return nil, err
+	}
+	return &app{Scheduler: sched, Sync: svc, Insights: insightsSvc, FailureReporter: fr}, nil
 }
 
 // openChecked opens a database and refuses to continue unless its migrations

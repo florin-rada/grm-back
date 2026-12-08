@@ -32,11 +32,13 @@ func TestInsert_SecondOpenSameTypeConflicts(t *testing.T) {
 	repo := insights.NewRepository(db)
 	ctx := context.Background()
 
-	require.NoError(t, repo.Insert(ctx, newInsight(r.ID, insight.TypeZombie)))
-	err := repo.Insert(ctx, newInsight(r.ID, insight.TypeZombie))
+	_, err := repo.Insert(ctx, newInsight(r.ID, insight.TypeZombie))
+	require.NoError(t, err)
+	_, err = repo.Insert(ctx, newInsight(r.ID, insight.TypeZombie))
 	require.ErrorIs(t, err, apperr.ErrConflict)
 	// a different type is fine
-	require.NoError(t, repo.Insert(ctx, newInsight(r.ID, insight.TypeIdle)))
+	_, err = repo.Insert(ctx, newInsight(r.ID, insight.TypeIdle))
+	require.NoError(t, err)
 }
 
 func TestResolve_ThenInsertAllowed(t *testing.T) {
@@ -50,7 +52,8 @@ func TestResolve_ThenInsertAllowed(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 
-	require.NoError(t, repo.Insert(ctx, newInsight(r.ID, insight.TypeIdle)))
+	_, err = repo.Insert(ctx, newInsight(r.ID, insight.TypeIdle))
+	require.NoError(t, err)
 	open, err := repo.Open(ctx)
 	require.NoError(t, err)
 	require.Len(t, open, 1)
