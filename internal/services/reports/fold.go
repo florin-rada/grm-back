@@ -68,7 +68,8 @@ func FoldStats(rows []AggRow) Stats {
 	return a.stats()
 }
 
-func nextBucket(b report.Bucket, t time.Time) time.Time {
+// NextBucket returns the start of the bucket after the one starting at t.
+func NextBucket(b report.Bucket, t time.Time) time.Time {
 	switch b {
 	case report.BucketHour:
 		return t.Add(time.Hour)
@@ -95,7 +96,7 @@ func FoldSeries(rows []AggRow, from, to time.Time, b report.Bucket) []SeriesPoin
 		a.add(r)
 	}
 	pts := []SeriesPoint{}
-	for t := b.Truncate(from); t.Before(to); t = nextBucket(b, t) {
+	for t := b.Truncate(from); t.Before(to); t = NextBucket(b, t) {
 		a := byBucket[t]
 		if a == nil {
 			a = newAcc()

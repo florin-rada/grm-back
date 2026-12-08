@@ -10,6 +10,7 @@ import (
 	"github.com/florin-rada/grm-back/internal/apperr"
 	"github.com/florin-rada/grm-back/internal/httpapi"
 	"github.com/florin-rada/grm-back/internal/models/costmodel"
+	"github.com/florin-rada/grm-back/internal/models/project"
 	teammodel "github.com/florin-rada/grm-back/internal/models/team"
 )
 
@@ -103,4 +104,40 @@ func (r *ModelsRepository) ForRunners(ctx context.Context, teamIDs []uint64) ([]
 	var out []costmodel.CostModel
 	err := scopeTeams(r.db.WithContext(ctx).Model(&costmodel.CostModel{}), teamIDs).Order("id").Find(&out).Error
 	return out, err
+}
+
+// TeamNames returns the names of the given teams by id.
+func (r *ModelsRepository) TeamNames(ctx context.Context, ids []uint64) (map[uint64]string, error) {
+	out := map[uint64]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []teammodel.Team
+	if err := r.db.WithContext(ctx).Select("id", "name").Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, t := range rows {
+		out[t.ID] = t.Name
+	}
+	return out, nil
+}
+
+// ProjectLabels returns a display label (name, else path) of the given
+// projects by id.
+func (r *ModelsRepository) ProjectLabels(ctx context.Context, ids []uint64) (map[uint64]string, error) {
+	out := map[uint64]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []project.Project
+	if err := r.db.WithContext(ctx).Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, p := range rows {
+		out[p.ID] = p.Name
+		if p.Name == "" {
+			out[p.ID] = p.PathWithNamespace
+		}
+	}
+	return out, nil
 }
