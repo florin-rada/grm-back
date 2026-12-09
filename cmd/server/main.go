@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
 	"github.com/florin-rada/grm-back/internal/auth/keycloak"
@@ -53,6 +54,11 @@ import (
 )
 
 func main() {
+	// Gin defaults to debug mode (route dump, debug warnings); production
+	// runs in release mode unless GIN_MODE says otherwise.
+	if os.Getenv("GIN_MODE") == "" {
+		gin.SetMode(gin.ReleaseMode)
+	}
 	if err := run(); err != nil {
 		slog.Error("server", "error", err)
 		os.Exit(1)
