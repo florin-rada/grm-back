@@ -50,7 +50,7 @@ func newWorld(t *testing.T) *world {
 	rrepo := reports.NewRepository(db.Public)
 	scoper := reports.NewScoper(acc, rrepo)
 	calc := cost.NewCalculator(scoper, rrepo, cost.NewModelsRepository(db.Public), testutil.CostConfig(t))
-	svc := dashboard.NewService(scoper, rrepo, dashboard.NewRepository(db.Public), calc, insightssvc.NewRepository(db.Public))
+	svc := dashboard.NewService(scoper, rrepo, dashboard.NewRepository(db.Public), calc, insightssvc.NewRepository(db.Public), 10)
 	store := cookie.NewStore([]byte("test-secret-test-secret-test-secret"))
 	store.Options(sessions.Options{Path: "/", MaxAge: int(time.Hour.Seconds()), HttpOnly: true})
 	return &world{
@@ -249,6 +249,114 @@ func TestUtilization_ZeroConcurrentAndCap(t *testing.T) {
 	require.InDelta(t, 50, out.Runners[1].UtilizationPct, 1e-9)
 	require.Equal(t, idle.ID, out.Runners[2].RunnerID)
 	require.Zero(t, out.Runners[2].UtilizationPct)
+}
+
+func (w *world) jobs(t *testing.T, r runner.Runner, status string, n int, mut ...func(*job.Job)) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		at := day0.Add(time.Hour + time.Duration(i)*time.Minute)
+		testutil.Job(t, w.db, r, func(j *job.Job) {
+			j.Status, j.CreatedAt, j.Duration = status, at, 0
+			for _, m := range mut {
+				m(j)
+			}
+		})
+	}
+}
+
+func TestTopOffenders_ByCostPerCurrency(t *testing.T) {
+	w := newWorld(t)
+	u := testutil.User(t, w.db)
+	tm := testutil.Team(t, w.db, u)
+	usd1 := testutil.Runner(t, w.db, u, func(r *runner.Runner) { r.Description = "usd-cheap" })
+	usd2 := testutil.Runner(t, w.db, u, func(r *runner.Runner) { r.Description = "usd-dear" })
+	eur := testutil.Runner(t, w.db, u, func(r *runner.Runner) { r.Description = "eur" })
+	for _, r := range []runner.Runner{usd1, usd2, eur} {
+		testutil.Assign(t, w.db, tm, r, false)
+	}
+	rate := func(r runner.Runner, cur string, n int64) {
+		testutil.CostModel(t, w.db, func(m *costmodel.CostModel) {
+			m.Type, m.RunnerID, m.Rate, m.Currency = costmodel.TypePerRunner, &r.ID, decimal.NewFromInt(n), cur
+		})
+	}
+	rate(usd1, "USD", 1)
+	rate(usd2, "USD", 2)
+	rate(eur, "EUR", 3)
+	pa := testutil.Project(t, w.db)
+	pb := testutil.Project(t, w.db)
+	inProject := func(p uint64) func(*job.Job) { return func(j *job.Job) { j.ProjectID = &p } }
+	w.jobs(t, usd1, "success", 1, inProject(pa.ID), func(j *job.Job) { j.Duration = 3600 })
+	w.jobs(t, usd2, "success", 1, inProject(pb.ID), func(j *job.Job) { j.Duration = 3600 })
+	w.jobs(t, eur, "success", 1, inProject(pa.ID), func(j *job.Job) { j.Duration = 3600 })
+
+	rec := w.get(t, u, "/api/v1/dashboard/top_offenders?limit=1&"+utilWindow)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var out dashboard.TopOffenders
+	decode(t, rec, &out)
+	require.Len(t, out.ByCost.Runners["USD"], 1)
+	require.Equal(t, usd2.ID, out.ByCost.Runners["USD"][0].ID)
+	require.Equal(t, "usd-dear", out.ByCost.Runners["USD"][0].Label)
+	require.Equal(t, "2.00", out.ByCost.Runners["USD"][0].Cost.Amount.StringFixed(2))
+	require.Len(t, out.ByCost.Runners["EUR"], 1)
+	require.Equal(t, eur.ID, out.ByCost.Runners["EUR"][0].ID)
+	require.Equal(t, pb.ID, out.ByCost.Projects["USD"][0].ID)
+	require.Equal(t, pa.ID, out.ByCost.Projects["EUR"][0].ID)
+	require.Len(t, out.ByCost.Jobs["USD"], 1)
+	require.Len(t, out.ByCost.Jobs["EUR"], 1)
+}
+
+func TestTopOffenders_FailureRateMinJobs(t *testing.T) {
+	w := newWorld(t)
+	u := testutil.User(t, w.db)
+	tm := testutil.Team(t, w.db, u)
+	few := testutil.Runner(t, w.db, u, func(r *runner.Runner) { r.Description = "few" })
+	many := testutil.Runner(t, w.db, u, func(r *runner.Runner) { r.Description = "many" })
+	for _, r := range []runner.Runner{few, many} {
+		testutil.Assign(t, w.db, tm, r, false)
+	}
+	w.jobs(t, few, "failed", 3)
+	w.jobs(t, many, "failed", 6)
+	w.jobs(t, many, "success", 6)
+
+	rec := w.get(t, u, "/api/v1/dashboard/top_offenders?"+utilWindow)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var out dashboard.TopOffenders
+	decode(t, rec, &out)
+	require.Len(t, out.ByFailureRate.Runners, 1)
+	got := out.ByFailureRate.Runners[0]
+	require.Equal(t, many.ID, got.ID)
+	require.Equal(t, "many", got.Label)
+	require.InDelta(t, 50.0, *got.FailureRate, 1e-9)
+	require.EqualValues(t, 12, got.JobCount)
+	require.Empty(t, out.ByFailureRate.Projects, "jobs without a project are not listed")
+}
+
+func TestTopOffenders_LimitBounds(t *testing.T) {
+	w := newWorld(t)
+	u := testutil.User(t, w.db)
+	for _, q := range []string{"limit=0", "limit=51", "limit=abc", "limit=-1"} {
+		rec := w.get(t, u, "/api/v1/dashboard/top_offenders?"+q)
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, q+" "+rec.Body.String())
+		require.Contains(t, rec.Body.String(), "validation_failed")
+	}
+	for _, q := range []string{"limit=50", "limit=1", ""} {
+		rec := w.get(t, u, "/api/v1/dashboard/top_offenders?"+q)
+		require.Equal(t, http.StatusOK, rec.Code, q+" "+rec.Body.String())
+	}
+	rec := w.get(t, u, "/api/v1/dashboard/top_offenders")
+	for _, want := range []string{`"runners":{}`, `"projects":{}`, `"jobs":{}`, `"runners":[]`, `"projects":[]`} {
+		require.Contains(t, rec.Body.String(), want)
+	}
+}
+
+func TestTopOffenders_ForeignRunnerFilter404(t *testing.T) {
+	w := newWorld(t)
+	u, other := testutil.User(t, w.db), testutil.User(t, w.db)
+	otherTeam := testutil.Team(t, w.db, other)
+	foreign := testutil.Runner(t, w.db, other)
+	testutil.Assign(t, w.db, otherTeam, foreign, false)
+	rec := w.get(t, u, "/api/v1/dashboard/top_offenders?runner_id="+itoa(foreign.ID))
+	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 }
 
 func itoa(n uint64) string { return strconv.FormatUint(n, 10) }

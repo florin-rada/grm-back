@@ -126,7 +126,7 @@ func run() error {
 		pipelinesctl.New(pipelinessvc.NewService(pipelinessvc.NewRepository(publicDB), accessSvc)),
 		projectsctl.New(projects),
 		reportsctl.New(reportssvc.NewService(reportssvc.NewRepository(publicDB), accessSvc, scoper, projects)),
-		dashboardctl.New(dashboardsvc.NewService(scoper, reportssvc.NewRepository(publicDB), dashboardsvc.NewRepository(publicDB), calc, insightssvc.NewRepository(publicDB))),
+		dashboardctl.New(dashboardsvc.NewService(scoper, reportssvc.NewRepository(publicDB), dashboardsvc.NewRepository(publicDB), calc, insightssvc.NewRepository(publicDB), cfg.Insights.FailureMinJobs)),
 	}
 	registrars = append(registrars, authctl.KeycloakRegistrars(cfg.Keycloak, kc, usersSvc)...)
 

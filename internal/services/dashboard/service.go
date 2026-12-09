@@ -47,11 +47,14 @@ type Service struct {
 	repo     *Repository
 	calc     *cost.Calculator
 	insights InsightCounter
+
+	failureMinJobs int
 }
 
-// NewService returns a Service. insights may be nil.
-func NewService(s *reports.Scoper, rr *reports.Repository, r *Repository, c *cost.Calculator, ic InsightCounter) *Service {
-	return &Service{scoper: s, reports: rr, repo: r, calc: c, insights: ic}
+// NewService returns a Service. insights may be nil; failureMinJobs is the
+// minimum finished jobs for the failure-rate lists.
+func NewService(s *reports.Scoper, rr *reports.Repository, r *Repository, c *cost.Calculator, ic InsightCounter, failureMinJobs int) *Service {
+	return &Service{scoper: s, reports: rr, repo: r, calc: c, insights: ic, failureMinJobs: failureMinJobs}
 }
 
 var severities = []string{"info", "warning", "critical"}

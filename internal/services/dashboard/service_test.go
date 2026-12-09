@@ -3,7 +3,10 @@ package dashboard
 import (
 	"testing"
 
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
+
+	"github.com/florin-rada/grm-back/internal/services/cost"
 )
 
 func TestUtilizationPct(t *testing.T) {
@@ -34,4 +37,56 @@ func TestUtilizationPct_ZeroWindow(t *testing.T) {
 	c, p := UtilizationPct(10, 0, 0)
 	require.Zero(t, c)
 	require.Zero(t, p)
+}
+
+func TestFailurePct(t *testing.T) {
+	require.Equal(t, 0.0, FailurePct(0, 0))
+	require.Equal(t, 50.0, FailurePct(6, 6))
+	require.Equal(t, 33.3, FailurePct(1, 2))
+	require.Equal(t, 66.7, FailurePct(2, 1))
+	require.Equal(t, 100.0, FailurePct(3, 0))
+}
+
+func TestRankFailures(t *testing.T) {
+	stats := []FailureStat{
+		{ID: 1, Label: "all failed, too few", Failed: 3},
+		{ID: 2, Label: "half", Failed: 6, Success: 6},
+		{ID: 3, Label: "half more jobs", Failed: 10, Success: 10},
+		{ID: 4, Label: "half tie id", Failed: 6, Success: 6},
+		{ID: 5, Label: "worst", Failed: 9, Success: 1},
+		{ID: 6, Label: "clean", Success: 20},
+	}
+	got := RankFailures(stats, 10, 10)
+	ids := []uint64{}
+	for _, o := range got {
+		ids = append(ids, o.ID)
+	}
+	require.Equal(t, []uint64{5, 3, 2, 4, 6}, ids)
+	require.Equal(t, 90.0, *got[0].FailureRate)
+	require.EqualValues(t, 10, got[0].JobCount)
+	require.Len(t, RankFailures(stats, 10, 2), 2)
+	require.Equal(t, []Offender{}, RankFailures(nil, 10, 5))
+	require.Empty(t, RankFailures(stats, 1000, 5))
+}
+
+func TestTopByCurrency(t *testing.T) {
+	usd := func(s string) cost.Moneys {
+		return cost.Moneys{{Currency: "USD", Amount: decimal.RequireFromString(s)}}
+	}
+	groups := []cost.CostGroup{
+		{ID: 1, Label: "a", Costs: usd("5")},
+		{ID: 2, Label: "b", Costs: usd("7")},
+		{ID: 3, Label: "c", Costs: usd("5")},
+		{ID: 4, Label: "d", Costs: cost.Moneys{{Currency: "EUR", Amount: decimal.NewFromInt(1)}}},
+		{ID: 5, Label: "unpriced"},
+		{ID: 0, Label: "(no project)", Costs: usd("99")},
+	}
+	got := TopByCurrency(groups, 2)
+	require.Len(t, got, 2)
+	require.Equal(t, uint64(2), got["USD"][0].ID)
+	require.Equal(t, uint64(1), got["USD"][1].ID, "ties break by id asc")
+	require.Len(t, got["USD"], 2)
+	require.Equal(t, uint64(4), got["EUR"][0].ID)
+	require.Empty(t, TopByCurrency(nil, 5))
+	require.NotNil(t, TopByCurrency(nil, 5))
 }
