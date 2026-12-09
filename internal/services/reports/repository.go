@@ -99,6 +99,14 @@ func filterJobs(tx *gorm.DB, runnerIDs []uint64, from, to time.Time, projectIDs 
 	return tx
 }
 
+// FilterJobs applies the shared report job filter (runner scope, the
+// created_at window [from, to) and the project, status, branch and name lists)
+// to tx. Column names are unqualified, so tx must select from jobs alone.
+// runnerIDs must not be empty.
+func FilterJobs(tx *gorm.DB, runnerIDs []uint64, f report.Filter) *gorm.DB {
+	return filterJobs(tx, runnerIDs, f.From, f.To, f.ProjectIDs, f.Statuses, f.Branches, f.Names)
+}
+
 // TopJobsWeighted returns the jobs of the runners in rates ordered by
 // duration x rate descending (ties: id descending), at most limit. rates maps
 // runner id to its per-minute rate; the caller calls it once per currency.

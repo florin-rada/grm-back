@@ -20,6 +20,7 @@ import (
 	authctl "github.com/florin-rada/grm-back/internal/controllers/auth"
 	costctl "github.com/florin-rada/grm-back/internal/controllers/cost"
 	dashboardctl "github.com/florin-rada/grm-back/internal/controllers/dashboard"
+	exportctl "github.com/florin-rada/grm-back/internal/controllers/export"
 	insightsctl "github.com/florin-rada/grm-back/internal/controllers/insights"
 	jobsctl "github.com/florin-rada/grm-back/internal/controllers/jobs"
 	mectl "github.com/florin-rada/grm-back/internal/controllers/me"
@@ -38,6 +39,7 @@ import (
 	costsvc "github.com/florin-rada/grm-back/internal/services/cost"
 	"github.com/florin-rada/grm-back/internal/services/credentials"
 	dashboardsvc "github.com/florin-rada/grm-back/internal/services/dashboard"
+	exportsvc "github.com/florin-rada/grm-back/internal/services/export"
 	insightssvc "github.com/florin-rada/grm-back/internal/services/insights"
 	jobssvc "github.com/florin-rada/grm-back/internal/services/jobs"
 	"github.com/florin-rada/grm-back/internal/services/offers"
@@ -127,6 +129,7 @@ func run() error {
 		projectsctl.New(projects),
 		reportsctl.New(reportssvc.NewService(reportssvc.NewRepository(publicDB), accessSvc, scoper, projects)),
 		dashboardctl.New(dashboardsvc.NewService(scoper, reportssvc.NewRepository(publicDB), dashboardsvc.NewRepository(publicDB), calc, insightssvc.NewRepository(publicDB), cfg.Insights.FailureMinJobs)),
+		exportctl.New(exportsvc.NewService(scoper, publicDB), calc),
 	}
 	registrars = append(registrars, authctl.KeycloakRegistrars(cfg.Keycloak, kc, usersSvc)...)
 
