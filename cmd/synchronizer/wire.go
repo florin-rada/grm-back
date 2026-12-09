@@ -11,8 +11,11 @@ import (
 	"github.com/florin-rada/grm-back/internal/config"
 	"github.com/florin-rada/grm-back/internal/crypto"
 	"github.com/florin-rada/grm-back/internal/database"
+	"github.com/florin-rada/grm-back/internal/email"
 	"github.com/florin-rada/grm-back/internal/gitlabx"
 	"github.com/florin-rada/grm-back/internal/scheduler"
+	"github.com/florin-rada/grm-back/internal/services/access"
+	"github.com/florin-rada/grm-back/internal/services/alerts"
 	"github.com/florin-rada/grm-back/internal/services/cost"
 	"github.com/florin-rada/grm-back/internal/services/credentials"
 	"github.com/florin-rada/grm-back/internal/services/insights"
@@ -99,6 +102,15 @@ func buildWith(cfg *config.Config, publicDB, privateDB *gorm.DB, log *slog.Logge
 			return err
 		},
 	}); err != nil {
+		return nil, err
+	}
+	mailer, err := email.FromConfig(cfg.SMTP, log)
+	if err != nil {
+		return nil, fmt.Errorf("email: %w", err)
+	}
+	evaluator := alerts.NewEvaluator(publicDB, access.NewService(access.NewRepository(publicDB)),
+		mailer, cfg.App.BaseURL, time.Now, log)
+	if err := sched.Add(scheduler.Task{Name: "alerts", After: "insights", Run: evaluator.Run}); err != nil {
 		return nil, err
 	}
 	return &app{Scheduler: sched, Sync: svc, Insights: insightsSvc, FailureReporter: fr}, nil

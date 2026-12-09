@@ -43,7 +43,7 @@ func TestBuild_RegistersTasks(t *testing.T) {
 	if a.Scheduler == nil || a.Sync == nil || a.FailureReporter == nil || a.Insights == nil {
 		t.Fatalf("app not fully wired: %+v", a)
 	}
-	if got, want := a.Scheduler.Names(), []string{"sync", "insights"}; !slices.Equal(got, want) {
+	if got, want := a.Scheduler.Names(), []string{"sync", "insights", "alerts"}; !slices.Equal(got, want) {
 		t.Fatalf("registered tasks = %v, want %v", got, want)
 	}
 }
