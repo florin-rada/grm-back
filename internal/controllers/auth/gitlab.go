@@ -42,6 +42,12 @@ type GitLabController struct {
 
 // NewGitLabController returns the controller.
 func NewGitLabController(cfg config.GitLab, oauth *oauth2.Config, usersSvc *users.Service, creds *credentials.Repository, factory *gitlabx.ClientFactory) *GitLabController {
+	// OAuth credentials are stored under the same normalized instance URL the
+	// personal-token path uses, so one GitLab never gets two instance_url
+	// values (trailing slash, letter case, missing /api/v4).
+	if u, err := gitlabx.NormalizeInstanceURL(cfg.APIURL); err == nil {
+		cfg.APIURL = u
+	}
 	return &GitLabController{cfg: cfg, oauth: oauth, users: usersSvc, creds: creds, factory: factory}
 }
 
