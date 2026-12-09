@@ -109,16 +109,18 @@ func TestOverview_Counts(t *testing.T) {
 	now := time.Now().UTC()
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	ancient := now.AddDate(0, 0, -30)
-	w.job(t, r1, "running", ancient, 10) // current state, regardless of age
-	w.job(t, r2, "running", now.Add(-time.Minute), 10)
+	// Only the two "success" jobs below have a duration, so cost_today does
+	// not depend on the time of day the test runs.
+	w.job(t, r1, "running", ancient, 0) // current state, regardless of age
+	w.job(t, r2, "running", now.Add(-time.Minute), 0)
 	w.job(t, r3, "pending", now.Add(-time.Minute), 0)
-	w.job(t, foreign, "running", now.Add(-time.Minute), 10)
-	w.job(t, foreign, "failed", now.Add(-time.Minute), 10)
-	w.job(t, r1, "failed", now.Add(-2*time.Hour), 10)
-	w.job(t, r1, "failed", now.Add(-23*time.Hour), 10)
-	w.job(t, r2, "failed", now.Add(-25*time.Hour), 10)
+	w.job(t, foreign, "running", now.Add(-time.Minute), 0)
+	w.job(t, foreign, "failed", now.Add(-time.Minute), 0)
+	w.job(t, r1, "failed", now.Add(-2*time.Hour), 0)
+	w.job(t, r1, "failed", now.Add(-23*time.Hour), 0)
+	w.job(t, r2, "failed", now.Add(-25*time.Hour), 0)
 	for i := 0; i < 10; i++ { // old failures: push the list past its limit of 10
-		w.job(t, r2, "failed", ancient.Add(time.Duration(i)*time.Hour), 10)
+		w.job(t, r2, "failed", ancient.Add(time.Duration(i)*time.Hour), 0)
 	}
 	// Cost: one 10 min job today (10.00 USD); yesterday's job is excluded.
 	w.job(t, r1, "success", midnight, 600)
@@ -146,8 +148,9 @@ func TestOverview_Counts(t *testing.T) {
 	// A team filter scopes the same way.
 	rec = w.get(t, u, "/api/v1/dashboard/overview?team_id="+itoa(tm.ID)+"&runner_id="+itoa(r1.ID))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	decode(t, rec, &out)
-	require.Equal(t, 1, out.TotalRunners)
+	var filtered dashboard.Overview
+	decode(t, rec, &filtered)
+	require.Equal(t, 1, filtered.TotalRunners)
 }
 
 func TestOverview_NoRunners(t *testing.T) {
