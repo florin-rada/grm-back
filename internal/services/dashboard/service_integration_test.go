@@ -296,12 +296,19 @@ func TestTopOffenders_ByCostPerCurrency(t *testing.T) {
 	require.Len(t, out.ByCost.Runners["USD"], 1)
 	require.Equal(t, usd2.ID, out.ByCost.Runners["USD"][0].ID)
 	require.Equal(t, "usd-dear", out.ByCost.Runners["USD"][0].Label)
-	require.Equal(t, "2.00", out.ByCost.Runners["USD"][0].Cost.Amount.StringFixed(2))
+	// Rates are per minute: 3600 s × 2/min = 120.00; usd1 is 60.00, eur 180.00.
+	require.Equal(t, "120.00", out.ByCost.Runners["USD"][0].Cost.Amount.StringFixed(2))
 	require.Len(t, out.ByCost.Runners["EUR"], 1)
 	require.Equal(t, eur.ID, out.ByCost.Runners["EUR"][0].ID)
+	require.Equal(t, "180.00", out.ByCost.Runners["EUR"][0].Cost.Amount.StringFixed(2))
+	require.Len(t, out.ByCost.Projects["USD"], 1) // pa (60.00) trimmed by limit=1
 	require.Equal(t, pb.ID, out.ByCost.Projects["USD"][0].ID)
+	require.Equal(t, "120.00", out.ByCost.Projects["USD"][0].Cost.Amount.StringFixed(2))
+	require.Len(t, out.ByCost.Projects["EUR"], 1)
 	require.Equal(t, pa.ID, out.ByCost.Projects["EUR"][0].ID)
+	require.Equal(t, "180.00", out.ByCost.Projects["EUR"][0].Cost.Amount.StringFixed(2))
 	require.Len(t, out.ByCost.Jobs["USD"], 1)
+	require.Equal(t, "120.00", out.ByCost.Jobs["USD"][0].Cost.Amount.StringFixed(2))
 	require.Len(t, out.ByCost.Jobs["EUR"], 1)
 }
 

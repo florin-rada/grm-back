@@ -136,12 +136,12 @@ func TopByCurrency(groups []cost.CostGroup, limit int) map[string][]Offender {
 func RunnersByCurrency(in map[string][]cost.RunnerCost) map[string][]Offender {
 	out := map[string][]Offender{}
 	for cur, list := range in {
-		os := make([]Offender, 0, len(list))
+		offs := make([]Offender, 0, len(list))
 		for _, rc := range list {
 			c := rc.Cost
-			os = append(os, Offender{ID: rc.RunnerID, Label: rc.Description, Cost: &c, JobCount: rc.JobCount})
+			offs = append(offs, Offender{ID: rc.RunnerID, Label: rc.Description, Cost: &c, JobCount: rc.JobCount})
 		}
-		out[cur] = os
+		out[cur] = offs
 	}
 	return out
 }
