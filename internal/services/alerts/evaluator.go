@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -255,7 +256,9 @@ func (e *Evaluator) notify(ctx context.Context, uid uint64, g *digestGroup) (out
 	}
 	msg.To = []string{to}
 	if err := e.mailer.Send(ctx, msg); err != nil {
-		e.log.Error("alerts: send digest failed", "user_id", uid, "insights", len(items), "error", err)
+		// SMTP errors can quote the recipient; keep the address out of logs.
+		e.log.Error("alerts: send digest failed", "user_id", uid, "insights", len(items),
+			"error", strings.ReplaceAll(err.Error(), to, "<recipient>"))
 		return notifySendFailed, 0, nil
 	}
 

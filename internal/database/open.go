@@ -13,6 +13,7 @@ import (
 	gormmysql "gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"gorm.io/gorm/utils"
 
 	"github.com/florin-rada/grm-back/internal/config"
 )
@@ -78,14 +79,17 @@ func (s slogLogger) Error(ctx context.Context, msg string, args ...any) {
 	s.l.WarnContext(ctx, fmt.Sprintf(msg, args...))
 }
 
+// Trace logs failed and slow queries without their SQL text: GORM 1.23 only
+// offers the SQL with values interpolated, and values include tokens and
+// email addresses. The caller's file:line identifies the query instead.
 func (s slogLogger) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
 	elapsed := time.Since(begin)
 	switch {
 	case err != nil && !errors.Is(err, gorm.ErrRecordNotFound):
-		sqlText, rows := fc()
-		s.l.WarnContext(ctx, "gorm query failed", "err", err, "elapsed", elapsed, "rows", rows, "sql", sqlText)
+		_, rows := fc()
+		s.l.WarnContext(ctx, "gorm query failed", "err", RedactError(err), "elapsed", elapsed, "rows", rows, "caller", utils.FileWithLineNum())
 	case elapsed > slowQuery:
-		sqlText, rows := fc()
-		s.l.WarnContext(ctx, "gorm slow query", "elapsed", elapsed, "rows", rows, "sql", sqlText)
+		_, rows := fc()
+		s.l.WarnContext(ctx, "gorm slow query", "elapsed", elapsed, "rows", rows, "caller", utils.FileWithLineNum())
 	}
 }

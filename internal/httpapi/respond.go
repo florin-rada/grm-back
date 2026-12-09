@@ -11,6 +11,7 @@ import (
 	"reflect"
 
 	"github.com/florin-rada/grm-back/internal/apperr"
+	"github.com/florin-rada/grm-back/internal/database"
 	"github.com/gin-gonic/gin"
 	"github.com/go-playground/validator/v10"
 	"gorm.io/gorm"
@@ -49,7 +50,7 @@ func List(c *gin.Context, items any, total int64, p Page) {
 func Fail(c *gin.Context, err error) {
 	status, body := mapError(err)
 	if status == http.StatusInternalServerError {
-		slog.Error("unhandled error", "error", err, "method", c.Request.Method, "path", c.Request.URL.Path)
+		slog.Error("unhandled error", "error", database.RedactError(err), "method", c.Request.Method, "path", c.Request.URL.Path)
 	} else if status >= 500 {
 		// Upstream failures: log the cause (never returned to the client).
 		// Causes come from GitLab/Keycloak responses and carry no tokens.
