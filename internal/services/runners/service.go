@@ -105,6 +105,23 @@ func gitlabErr(err error, resp *gl.Response) error {
 	return apperr.Wrap(apperr.ErrUpstream, "gitlab error", err)
 }
 
+// errUpdateScope explains a 403 on a runner update. GitLab sign-in only
+// grants read_api, and editing a runner needs a token with the api scope.
+var errUpdateScope = apperr.Validation("GitLab refused the runner update: it needs a GitLab token with the " +
+	"api scope (GitLab sign-in grants read-only access; add a personal access token with the api scope) " +
+	"and permission to manage this runner on GitLab")
+
+// updateErr is gitlabErr for writes: a 403 is a scope or permission problem
+// the user can fix, so it is a 422 with guidance rather than a bare 403.
+func updateErr(err error, resp *gl.Response) error {
+	var er *gl.ErrorResponse
+	if (resp != nil && resp.StatusCode == http.StatusForbidden) ||
+		(errors.As(err, &er) && er.Response != nil && er.Response.StatusCode == http.StatusForbidden) {
+		return errUpdateScope
+	}
+	return gitlabErr(err, resp)
+}
+
 func (s *Service) view(ctx context.Context, actorID, id uint64) (RunnerView, error) {
 	vs, _, err := s.repo.List(ctx, []uint64{id}, ListFilter{}, httpapi.Page{Page: 1, PerPage: 1})
 	if err != nil {
@@ -282,7 +299,7 @@ func (s *Service) Update(ctx context.Context, actorID, runnerID uint64, in Updat
 	}
 	rd, resp, err := cl.Runners.UpdateRunnerDetails(rn.GitlabRunnerID, opts, gl.WithContext(ctx))
 	if err != nil {
-		return RunnerView{}, gitlabErr(err, resp)
+		return RunnerView{}, updateErr(err, resp)
 	}
 	updated := gitlabx.RunnerFromDetails(rn.InstanceURL, rd)
 	updated.ID = rn.ID

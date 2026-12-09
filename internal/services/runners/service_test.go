@@ -86,7 +86,10 @@ func TestUpdate_GitlabFailureLeavesLocalUntouched(t *testing.T) {
 
 	d := "new"
 	_, err := s.Update(context.Background(), 1, 1, UpdateInput{Description: &d})
-	require.ErrorIs(t, err, apperr.ErrForbidden)
+	// A GitLab 403 on a write is a fixable scope/permission problem: 422
+	// with guidance, not a bare 403.
+	require.ErrorIs(t, err, apperr.ErrValidation)
+	require.Contains(t, err.Error(), "api scope")
 	require.Nil(t, st.updated)
 }
 

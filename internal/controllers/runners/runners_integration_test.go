@@ -271,10 +271,11 @@ func TestUpdateRunner_PushesToGitlabThenLocal(t *testing.T) {
 	}
 	require.Equal(t, 1, puts)
 
-	// GitLab refuses: local state unchanged.
+	// GitLab refuses: 422 explaining the api scope, local state unchanged.
 	e.fake.FailNext("/runners/21", http.StatusForbidden)
 	w = e.do(t, u, http.MethodPut, "/api/v1/runners/"+itoa(v.ID), `{"description":"refused"}`)
-	require.Equal(t, http.StatusForbidden, w.Code)
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
+	require.Contains(t, w.Body.String(), "api scope")
 	var got runner.Runner
 	require.NoError(t, e.db.First(&got, v.ID).Error)
 	require.Equal(t, "new", got.Description)
