@@ -129,15 +129,15 @@ func (e *Evaluator) Evaluate(ctx context.Context) (EvalResult, error) {
 	slices.Sort(userIDs)
 
 	for _, uid := range userIDs {
-		sent, n, err := e.notify(ctx, uid, groups[uid])
+		out, n, err := e.notify(ctx, uid, groups[uid])
 		if err != nil {
 			return res, err
 		}
-		switch {
-		case sent:
+		switch out {
+		case notifySent:
 			res.UsersNotified++
 			res.Deliveries += n
-		case n < 0:
+		case notifySendFailed:
 			res.SendFailures++
 		}
 	}
@@ -195,21 +195,29 @@ func (e *Evaluator) matchRule(ctx context.Context, r alert.Rule) ([]pair, error)
 	return out, nil
 }
 
-// notify emails one user's digest and records the deliveries. It returns
-// sent=true and the number of delivery pairs on success; n=-1 marks a send
-// failure (or other skip) with no error.
-func (e *Evaluator) notify(ctx context.Context, uid uint64, g *digestGroup) (sent bool, n int, err error) {
+// notifyOutcome says what notify did for one user.
+type notifyOutcome int
+
+const (
+	notifySkipped    notifyOutcome = iota // nothing sent (no email address)
+	notifySent                            // sent and deliveries recorded
+	notifySendFailed                      // the mailer failed; nothing recorded
+)
+
+// notify emails one user's digest and records the deliveries. On notifySent,
+// n is the number of delivery pairs recorded.
+func (e *Evaluator) notify(ctx context.Context, uid uint64, g *digestGroup) (out notifyOutcome, n int, err error) {
 	var to string
 	var emails []string
 	if err := e.db.WithContext(ctx).Table("users").Where("id = ?", uid).Pluck("email", &emails).Error; err != nil {
-		return false, 0, fmt.Errorf("alerts: load user: %w", err)
+		return notifySkipped, 0, fmt.Errorf("alerts: load user: %w", err)
 	}
 	if len(emails) > 0 {
 		to = emails[0]
 	}
 	if to == "" {
 		e.log.Warn("alerts: user has no email address, skipping", "user_id", uid)
-		return false, 0, nil
+		return notifySkipped, 0, nil
 	}
 
 	runnerIDs := make([]uint64, 0, len(g.insights))
@@ -224,7 +232,7 @@ func (e *Evaluator) notify(ctx context.Context, uid uint64, g *digestGroup) (sen
 	}
 	if err := e.db.WithContext(ctx).Table("runners").Select("id, description").
 		Where("id IN ?", runnerIDs).Find(&runners).Error; err != nil {
-		return false, 0, fmt.Errorf("alerts: load runners: %w", err)
+		return notifySkipped, 0, fmt.Errorf("alerts: load runners: %w", err)
 	}
 	desc := make(map[uint64]string, len(runners))
 	for _, r := range runners {
@@ -243,12 +251,12 @@ func (e *Evaluator) notify(ctx context.Context, uid uint64, g *digestGroup) (sen
 	}
 	msg, err := email.RenderDigest(e.baseURL, items)
 	if err != nil {
-		return false, 0, fmt.Errorf("alerts: render digest: %w", err)
+		return notifySkipped, 0, fmt.Errorf("alerts: render digest: %w", err)
 	}
 	msg.To = []string{to}
 	if err := e.mailer.Send(ctx, msg); err != nil {
 		e.log.Error("alerts: send digest failed", "user_id", uid, "insights", len(items), "error", err)
-		return false, -1, nil
+		return notifySendFailed, 0, nil
 	}
 
 	// If this insert fails after a successful send, the next run emails the
@@ -261,7 +269,7 @@ func (e *Evaluator) notify(ctx context.Context, uid uint64, g *digestGroup) (sen
 	if err := database.WithTxRetry(ctx, e.db, func(tx *gorm.DB) error {
 		return tx.Clauses(clause.Insert{Modifier: "IGNORE"}).Create(&rows).Error
 	}); err != nil {
-		return false, 0, fmt.Errorf("alerts: record deliveries: %w", err)
+		return notifySkipped, 0, fmt.Errorf("alerts: record deliveries: %w", err)
 	}
-	return true, len(rows), nil
+	return notifySent, len(rows), nil
 }
