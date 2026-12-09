@@ -3,9 +3,12 @@
 package auth
 
 import (
+	"log/slog"
+
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
-	"log/slog"
+
+	"github.com/florin-rada/grm-back/internal/httpapi"
 )
 
 // Session keys, in one place.
@@ -19,8 +22,8 @@ const (
 	sessOAuthVerifier = "oauth_verifier"
 )
 
-// startSession begins a logged-in session. It clears every key first so that
-// a pre-login session cannot be fixated, then stores the user and provider.
+// startSession begins a logged-in session under a new session id, with every
+// pre-login key cleared, then stores the user and provider.
 func startSession(c *gin.Context, userID uint64, provider string) error {
 	return startSessionWith(c, userID, provider, nil)
 }
@@ -28,6 +31,11 @@ func startSession(c *gin.Context, userID uint64, provider string) error {
 // startSessionWith is startSession plus provider-specific keys, written in the
 // same single save so a session never exists half-initialised.
 func startSessionWith(c *gin.Context, userID uint64, provider string, extra map[string]any) error {
+	// A new id on login: a pre-login session id (which an attacker may have
+	// planted) must not become the logged-in session.
+	if err := httpapi.RotateSessionID(c); err != nil {
+		return err
+	}
 	s := sessions.Default(c)
 	s.Clear()
 	s.Set(sessUserID, userID)
