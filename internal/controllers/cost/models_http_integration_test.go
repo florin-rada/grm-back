@@ -243,7 +243,14 @@ func TestDelete_Foreign404(t *testing.T) {
 		m.Type, m.TeamID, m.CreatedBy = costmodel.TypePerTeam, &tm.ID, owner.ID
 	})
 	url := path + "/" + itoa(m.ID)
-	require.Equal(t, http.StatusNotFound, e.do(t, stranger, http.MethodDelete, url, "").Code)
+	missing := path + "/" + itoa(m.ID+1000000)
+	foreign := e.do(t, stranger, http.MethodDelete, url, "")
+	require.Equal(t, http.StatusNotFound, foreign.Code)
+	absent := e.do(t, stranger, http.MethodDelete, missing, "")
+	require.Equal(t, absent.Body.String(), foreign.Body.String(), "a foreign model must look missing")
+	put := e.do(t, stranger, http.MethodPut, url, `{"rate":"1","currency":"USD"}`)
+	require.Equal(t, http.StatusNotFound, put.Code)
+	require.Equal(t, absent.Body.String(), put.Body.String())
 	require.Equal(t, http.StatusNoContent, e.do(t, owner, http.MethodDelete, url, "").Code)
 	require.Equal(t, http.StatusNotFound, e.do(t, owner, http.MethodDelete, url, "").Code)
 }

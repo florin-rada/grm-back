@@ -2,6 +2,7 @@ package cost
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/shopspring/decimal"
@@ -121,7 +122,14 @@ func (s *ModelsService) load(ctx context.Context, actorID, id uint64) (costmodel
 	if err != nil {
 		return m, err
 	}
-	return m, s.authorize(ctx, actorID, m)
+	if err := s.authorize(ctx, actorID, m); err != nil {
+		// A team the actor isn't in must answer exactly like a missing id.
+		if errors.Is(err, apperr.ErrNotFound) {
+			return m, apperr.Wrap(apperr.ErrNotFound, "cost model not found", nil)
+		}
+		return m, err
+	}
+	return m, nil
 }
 
 // Update changes the rate and currency of a model; its scope is immutable.
