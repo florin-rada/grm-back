@@ -92,6 +92,26 @@ func TestAssignRunner_CapReached409(t *testing.T) {
 
 var skipAccess = teams.AssignOptions{SkipRunnerAccessCheck: true}
 
+// Registration's skip applies only to a runner no team has yet: a stranger
+// who can read an instance runner on GitLab must not attach one another team
+// already registered, shared or not.
+func TestAssignRunner_SkipAccessOnlyForUnassignedRunner(t *testing.T) {
+	db := testutil.NewDB(t).Public
+	owner, stranger := testutil.User(t, db), testutil.User(t, db)
+	theirs := testutil.Team(t, db, owner)
+	mine := testutil.Team(t, db, stranger)
+	r := testutil.Runner(t, db, owner)
+	testutil.Assign(t, db, theirs, r, true)
+	s := newSvc(db)
+	ctx := context.Background()
+	err := s.AssignRunnerWith(ctx, nil, stranger.ID, mine.ID, r.ID, true, skipAccess)
+	require.ErrorIs(t, err, apperr.ErrNotFound)
+	require.EqualValues(t, 1, count(t, db, &team.RunnerAssignment{}, "runner_id = ?", r.ID))
+
+	fresh := testutil.Runner(t, db, owner)
+	require.NoError(t, s.AssignRunnerWith(ctx, nil, stranger.ID, mine.ID, fresh.ID, true, skipAccess))
+}
+
 // race runs both calls at the same time and returns their errors.
 func race(f1, f2 func() error) (error, error) {
 	var wg sync.WaitGroup

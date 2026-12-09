@@ -25,9 +25,12 @@ type OfferLookup interface {
 // AssignOptions tunes AssignRunnerWith.
 type AssignOptions struct {
 	// SkipRunnerAccessCheck skips the requirement that the actor is a member
-	// of some team the runner is already assigned to. Runner registration sets
-	// it: the actor has just proved GitLab access to the runner, and the
-	// runner has no team yet.
+	// of some team the runner is already assigned to, but only while the
+	// runner has no team at all. Runner registration sets it: the actor has
+	// just proved GitLab access to a runner nobody here owns yet. A runner
+	// that already has a team still needs membership in one of them, or any
+	// GitLab user who can read an instance runner could attach it and read
+	// its jobs.
 	SkipRunnerAccessCheck bool
 }
 
@@ -91,7 +94,11 @@ func (s *Service) AssignRunnerWith(ctx context.Context, tx *gorm.DB, actorID, te
 		if _, err := lockRunner(tx, runnerID); err != nil {
 			return err
 		}
-		if !opts.SkipRunnerAccessCheck {
+		existing, err := runnerAssignments(tx, runnerID)
+		if err != nil {
+			return err
+		}
+		if !opts.SkipRunnerAccessCheck || len(existing) > 0 {
 			ok, err := userInRunnerTeams(tx, runnerID, actorID, 0)
 			if err != nil {
 				return err
@@ -99,10 +106,6 @@ func (s *Service) AssignRunnerWith(ctx context.Context, tx *gorm.DB, actorID, te
 			if !ok {
 				return notFound("runner not found")
 			}
-		}
-		existing, err := runnerAssignments(tx, runnerID)
-		if err != nil {
-			return err
 		}
 		for _, a := range existing {
 			if a.TeamID == teamID {
