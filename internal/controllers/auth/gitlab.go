@@ -17,6 +17,7 @@ import (
 
 	"github.com/florin-rada/grm-back/internal/apperr"
 	"github.com/florin-rada/grm-back/internal/config"
+	"github.com/florin-rada/grm-back/internal/database"
 	"github.com/florin-rada/grm-back/internal/gitlabx"
 	"github.com/florin-rada/grm-back/internal/services/credentials"
 	"github.com/florin-rada/grm-back/internal/services/users"
@@ -69,7 +70,7 @@ func randomState() (string, error) {
 func (g *GitLabController) login(c *gin.Context) {
 	state, err := randomState()
 	if err != nil {
-		slog.Error("gitlab login: generate state", "error", err)
+		slog.Error("gitlab login: generate state", "error", database.RedactError(err))
 		g.redirectError(c, errInternal)
 		return
 	}
@@ -79,7 +80,7 @@ func (g *GitLabController) login(c *gin.Context) {
 	s.Set(sessOAuthState, state)
 	s.Set(sessOAuthVerifier, verifier)
 	if err := s.Save(); err != nil {
-		slog.Error("gitlab login: save session", "error", err)
+		slog.Error("gitlab login: save session", "error", database.RedactError(err))
 		g.redirectError(c, errInternal)
 		return
 	}
@@ -94,7 +95,7 @@ func (g *GitLabController) callback(c *gin.Context) {
 	s.Delete(sessOAuthState)
 	s.Delete(sessOAuthVerifier)
 	if err := s.Save(); err != nil {
-		slog.Error("gitlab callback: save session", "error", err)
+		slog.Error("gitlab callback: save session", "error", database.RedactError(err))
 		g.redirectError(c, errInternal)
 		return
 	}
@@ -131,7 +132,7 @@ func (g *GitLabController) callback(c *gin.Context) {
 		return
 	}
 	if err := startSession(c, uid, "gitlab"); err != nil {
-		slog.Error("gitlab callback: start session", "error", err)
+		slog.Error("gitlab callback: start session", "error", database.RedactError(err))
 		g.redirectError(c, errInternal)
 		return
 	}
@@ -143,12 +144,12 @@ func (g *GitLabController) callback(c *gin.Context) {
 func (g *GitLabController) finishLogin(ctx context.Context, tok *oauth2.Token) (uint64, string) {
 	cl, err := g.factory.ForToken(g.cfg.APIURL, tok.AccessToken, true)
 	if err != nil {
-		slog.Error("gitlab callback: build client", "error", err)
+		slog.Error("gitlab callback: build client", "error", database.RedactError(err))
 		return 0, errInternal
 	}
 	u, _, err := cl.Users.CurrentUser(gl.WithContext(ctx))
 	if err != nil {
-		slog.Warn("gitlab callback: current user failed", "error", err)
+		slog.Warn("gitlab callback: current user failed", "error", database.RedactError(err))
 		return 0, errGitlab
 	}
 	usr, err := g.users.ResolveLogin(ctx, users.ExternalIdentity{
@@ -163,11 +164,11 @@ func (g *GitLabController) finishLogin(ctx context.Context, tok *oauth2.Token) (
 		if errors.Is(err, apperr.ErrConflict) {
 			return 0, errEmailConflict
 		}
-		slog.Error("gitlab callback: resolve login", "error", err)
+		slog.Error("gitlab callback: resolve login", "error", database.RedactError(err))
 		return 0, errInternal
 	}
 	if err := g.creds.SaveOAuth(ctx, usr.ID, g.cfg.APIURL, tok); err != nil {
-		slog.Error("gitlab callback: save credentials", "error", err, "user_id", usr.ID)
+		slog.Error("gitlab callback: save credentials", "error", database.RedactError(err), "user_id", usr.ID)
 		return 0, errInternal
 	}
 	return usr.ID, ""
@@ -178,7 +179,7 @@ func (g *GitLabController) redirectError(c *gin.Context, code string) {
 	target := g.cfg.PostLoginRedirect
 	u, err := url.Parse(target)
 	if err != nil {
-		slog.Error("invalid POST_LOGIN_REDIRECT", "error", err)
+		slog.Error("invalid POST_LOGIN_REDIRECT", "error", database.RedactError(err))
 		c.Status(http.StatusInternalServerError)
 		return
 	}

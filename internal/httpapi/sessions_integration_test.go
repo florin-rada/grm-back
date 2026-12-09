@@ -3,6 +3,7 @@
 package httpapi_test
 
 import (
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -129,6 +130,15 @@ func TestSessionStore_ValuesEncrypted(t *testing.T) {
 	var data []string
 	require.NoError(t, db.Private.Table("sessions").Pluck("data", &data).Error)
 	require.Len(t, data, 1)
-	require.False(t, strings.Contains(data[0], "refresh-token-plaintext"))
-	require.NotContains(t, data[0], "cmVmcmVzaC10b2tlbi1wbGFpbnRleHQ") // base64 of the value
+	// securecookie layout: base64("name|date|base64(value)|mac"). A signed-only
+	// store leaves value as the gob of the map, plaintext included; an
+	// encrypting store leaves ciphertext.
+	outer, err := base64.URLEncoding.DecodeString(data[0])
+	require.NoError(t, err)
+	parts := strings.SplitN(string(outer), "|", 3) // the binary mac may contain '|'
+	require.Len(t, parts, 3, "date|value|mac")
+	value, err := base64.URLEncoding.DecodeString(parts[1])
+	require.NoError(t, err)
+	require.NotContains(t, string(value), "refresh-token-plaintext")
+	require.NotContains(t, string(value), "kc_rt")
 }

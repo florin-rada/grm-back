@@ -9,6 +9,7 @@ import (
 
 	"github.com/florin-rada/grm-back/internal/apperr"
 	"github.com/florin-rada/grm-back/internal/config"
+	"github.com/florin-rada/grm-back/internal/database"
 	"github.com/florin-rada/grm-back/internal/models/insight"
 )
 
@@ -93,7 +94,7 @@ func (s *Service) Run(ctx context.Context) (RunResult, error) {
 				}
 				s.touch(ctx, lg, cur.ID, now, fd, &res)
 			case err != nil:
-				lg.Error("insert insight failed", "error", err)
+				lg.Error("insert insight failed", "error", database.RedactError(err))
 			default:
 				res.Opened++
 				res.NewInsightIDs = append(res.NewInsightIDs, id)
@@ -110,7 +111,7 @@ func (s *Service) Run(ctx context.Context) (RunResult, error) {
 		}
 		ok, err := s.repo.Resolve(ctx, in.ID, now, nil, insight.ResolutionAuto)
 		if err != nil {
-			s.log.Error("auto-resolve insight failed", "runner_id", key.RunnerID, "type", string(key.Type), "error", err)
+			s.log.Error("auto-resolve insight failed", "runner_id", key.RunnerID, "type", string(key.Type), "error", database.RedactError(err))
 			continue
 		}
 		if ok {
@@ -122,7 +123,7 @@ func (s *Service) Run(ctx context.Context) (RunResult, error) {
 
 func (s *Service) touch(ctx context.Context, lg *slog.Logger, id uint64, now time.Time, f Finding, res *RunResult) {
 	if err := s.repo.Touch(ctx, id, now, f.Details, f.Severity, f.Description); err != nil {
-		lg.Error("touch insight failed", "insight_id", id, "error", err)
+		lg.Error("touch insight failed", "insight_id", id, "error", database.RedactError(err))
 		return
 	}
 	res.Updated++

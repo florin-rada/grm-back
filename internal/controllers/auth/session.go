@@ -8,6 +8,7 @@ import (
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 
+	"github.com/florin-rada/grm-back/internal/database"
 	"github.com/florin-rada/grm-back/internal/httpapi"
 )
 
@@ -58,6 +59,6 @@ func ClearSession(c *gin.Context) {
 	s.Clear()
 	s.Options(sessions.Options{Path: "/", MaxAge: -1})
 	if err := s.Save(); err != nil {
-		slog.Error("clear session: save failed", "error", err)
+		slog.Error("clear session: save failed", "error", database.RedactError(err))
 	}
 }

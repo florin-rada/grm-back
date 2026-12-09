@@ -140,6 +140,11 @@ func TestAssignRunner_ConcurrentExclusive(t *testing.T) {
 		db := testutil.NewDB(t).Public
 		u1, u2 := testutil.User(t, db), testutil.User(t, db)
 		a, b := testutil.Team(t, db, u1), testutil.Team(t, db, u2)
+		// Each user also belongs to the other's team, so whichever assignment
+		// lands second passes the runner access check and must hit the
+		// exclusive conflict (a stranger would get 404 instead).
+		testutil.Member(t, db, a, u2, team.RoleMember)
+		testutil.Member(t, db, b, u1, team.RoleMember)
 		r := testutil.Runner(t, db, u1)
 		s := newSvc(db)
 		ctx := context.Background()

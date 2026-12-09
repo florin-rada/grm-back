@@ -12,6 +12,7 @@ import (
 	"github.com/florin-rada/grm-back/internal/apperr"
 	"github.com/florin-rada/grm-back/internal/auth/keycloak"
 	"github.com/florin-rada/grm-back/internal/config"
+	"github.com/florin-rada/grm-back/internal/database"
 	"github.com/florin-rada/grm-back/internal/httpapi"
 	"github.com/florin-rada/grm-back/internal/models/user"
 )
@@ -133,7 +134,7 @@ func (m *Middleware) checkKeycloak(c *gin.Context, s sessions.Session) bool {
 
 func (m *Middleware) save(c *gin.Context, s sessions.Session) bool {
 	if err := s.Save(); err != nil {
-		slog.Error("save session", "error", err)
+		slog.Error("save session", "error", database.RedactError(err))
 		httpapi.Fail(c, err)
 		return false
 	}
