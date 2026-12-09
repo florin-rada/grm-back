@@ -162,3 +162,34 @@ func (r *Repository) Get(ctx context.Context, id uint64) (insight.Insight, error
 	}
 	return in, err
 }
+
+// OpenCountsBySeverity counts the open insights of the given runners per
+// severity. All three severities are always present, zero-filled. Empty
+// runnerIDs give zeros without a query.
+func (r *Repository) OpenCountsBySeverity(ctx context.Context, runnerIDs []uint64) (map[string]int64, error) {
+	out := map[string]int64{
+		string(insight.SeverityInfo):     0,
+		string(insight.SeverityWarning):  0,
+		string(insight.SeverityCritical): 0,
+	}
+	if len(runnerIDs) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		Severity string
+		N        int64
+	}
+	err := r.db.WithContext(ctx).Model(&insight.Insight{}).
+		Select("severity, COUNT(*) AS n").
+		Where("runner_id IN ? AND resolved_at IS NULL", runnerIDs).
+		Group("severity").Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if _, ok := out[row.Severity]; ok {
+			out[row.Severity] = row.N
+		}
+	}
+	return out, nil
+}

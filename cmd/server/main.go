@@ -19,6 +19,7 @@ import (
 	alertsctl "github.com/florin-rada/grm-back/internal/controllers/alerts"
 	authctl "github.com/florin-rada/grm-back/internal/controllers/auth"
 	costctl "github.com/florin-rada/grm-back/internal/controllers/cost"
+	dashboardctl "github.com/florin-rada/grm-back/internal/controllers/dashboard"
 	insightsctl "github.com/florin-rada/grm-back/internal/controllers/insights"
 	jobsctl "github.com/florin-rada/grm-back/internal/controllers/jobs"
 	mectl "github.com/florin-rada/grm-back/internal/controllers/me"
@@ -36,6 +37,7 @@ import (
 	alertssvc "github.com/florin-rada/grm-back/internal/services/alerts"
 	costsvc "github.com/florin-rada/grm-back/internal/services/cost"
 	"github.com/florin-rada/grm-back/internal/services/credentials"
+	dashboardsvc "github.com/florin-rada/grm-back/internal/services/dashboard"
 	insightssvc "github.com/florin-rada/grm-back/internal/services/insights"
 	jobssvc "github.com/florin-rada/grm-back/internal/services/jobs"
 	"github.com/florin-rada/grm-back/internal/services/offers"
@@ -108,6 +110,7 @@ func run() error {
 	accessSvc := access.NewService(access.NewRepository(publicDB))
 	teamsSvc := teamssvc.NewService(teamssvc.NewRepository(publicDB), accessSvc, offers.NewRepository(publicDB))
 	scoper := reportssvc.NewScoper(accessSvc, reportssvc.NewRepository(publicDB))
+	calc := costsvc.NewCalculator(scoper, reportssvc.NewRepository(publicDB), costsvc.NewModelsRepository(publicDB), cfg.Cost)
 	projects := projectssvc.NewService(projectssvc.NewRepository(publicDB), accessSvc)
 	registrars := []httpapi.RouteRegistrar{
 		authctl.NewGitLabController(cfg.GitLab, oauthCfg, usersSvc, credsRepo, factory),
@@ -116,13 +119,14 @@ func run() error {
 		teamsctl.New(teamsSvc, accessSvc),
 		runnersctl.New(runnerssvc.NewService(runnerssvc.NewRepository(publicDB), accessSvc, factory, teamsSvc)),
 		costctl.NewModels(costsvc.NewModelsService(costsvc.NewModelsRepository(publicDB), accessSvc)),
-		costctl.NewReports(costsvc.NewCalculator(scoper, reportssvc.NewRepository(publicDB), costsvc.NewModelsRepository(publicDB), cfg.Cost)),
+		costctl.NewReports(calc),
 		insightsctl.New(insightssvc.NewQueryService(insightssvc.NewRepository(publicDB), accessSvc, time.Now)),
 		alertsctl.New(alertssvc.NewRulesService(alertssvc.NewRulesRepository(publicDB), accessSvc)),
 		jobsctl.New(jobssvc.NewService(jobssvc.NewRepository(publicDB), accessSvc, scoper)),
 		pipelinesctl.New(pipelinessvc.NewService(pipelinessvc.NewRepository(publicDB), accessSvc)),
 		projectsctl.New(projects),
 		reportsctl.New(reportssvc.NewService(reportssvc.NewRepository(publicDB), accessSvc, scoper, projects)),
+		dashboardctl.New(dashboardsvc.NewService(scoper, reportssvc.NewRepository(publicDB), dashboardsvc.NewRepository(publicDB), calc, insightssvc.NewRepository(publicDB))),
 	}
 	registrars = append(registrars, authctl.KeycloakRegistrars(cfg.Keycloak, kc, usersSvc)...)
 
