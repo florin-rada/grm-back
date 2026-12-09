@@ -1,0 +1,2208 @@
+openapi: 3.1.0
+info:
+  title: GitLab Runner Monitor (grm-back) API
+  version: 1.0.0
+  description: |
+    HTTP API of the grm-back backend: GitLab runner monitoring, job statistics,
+    cost reporting, insights, alerts, the dashboard and data export.
+
+    ## Conventions
+
+    **Base path.** Every route is under `/api/v1`. The paths below are relative to it.
+
+    **Authentication.** The API uses a server-side session cookie named `GILMO_SESSION`.
+    It is HttpOnly and SameSite=Lax. There are no bearer tokens.
+    - Log in through GitLab OAuth (`GET /auth/gitlab/login`, a full-page browser
+      navigation) or through Keycloak (`POST /auth/keycloak/login`, only when Keycloak is
+      enabled on the server).
+    - From a different origin, send every request with credentials
+      (`fetch(url, { credentials: "include" })` or `axios` `withCredentials: true`).
+      The server's CORS allow-list must contain the frontend origin.
+    - Any route marked with the `session` security requirement answers `401 unauthorized`
+      when there is no valid session.
+
+    **Response envelope.**
+    - Success: `{"data": ...}`.
+    - Paginated lists: `{"data": [...], "meta": {"page", "per_page", "total"}}`.
+    - `204 No Content` responses have no body.
+    - Errors: `{"error": {"code": "...", "message": "..."}}`. The `message` is meant for
+      humans. Branch on `code` and the HTTP status:
+
+      | status | code | meaning |
+      |---|---|---|
+      | 401 | `unauthorized` | No session or an expired session; send the user to login. |
+      | 403 | `forbidden` | The caller can see the resource but their team role is too low. |
+      | 404 | `not_found` | The resource is missing **or belongs to a team the caller isn't in**. The two cases are deliberately indistinguishable. |
+      | 409 | `conflict` | A state conflict, such as a duplicate name, an already assigned runner or an already resolved insight. |
+      | 412 | `gitlab_credentials_missing` | The action calls GitLab, but the user has no GitLab OAuth login and no personal access token. Point them to `PUT /me/gitlab/pat`. |
+      | 422 | `validation_failed` | Bad input. `message` says what is wrong. |
+      | 500 | `internal` | Unexpected server error. |
+      | 502 | `gitlab_error` / `keycloak_error` | The upstream GitLab or Keycloak failed. |
+
+    **Pagination.** `page` (default 1) and `per_page` (default 25, at most 100).
+
+    **Report filter.** Statistics, reports, cost, dashboard and export endpoints share one
+    filter (see the `Filter*` parameters):
+    - `from` and `to` are RFC 3339 times. The window is `[from, to)`. `to` defaults to
+      now and `from` defaults to `to` minus 30 days. The window may be at most 366 days,
+      and `from` must be before `to`.
+    - `team_id`, `runner_id` and `project_id` take one or more ids. Repeat the parameter
+      (`runner_id=1&runner_id=2`) or comma-separate the ids (`runner_id=1,2`).
+    - `tag` keeps runners carrying any of the given tags.
+    - `status`, `branch` and `name` match job fields exactly; several values are ORed.
+    - `bucket` is the time-series granularity: `hour`, `day` (default), `week` or `month`.
+      Weeks start on Monday, and buckets are UTC.
+    - The data always stays inside the runners the caller can see, meaning the runners
+      of the teams they are a member of. A `team_id` or `runner_id` outside that set
+      answers `404`.
+
+    **Data formats.**
+    - Times are RFC 3339 in UTC, with up to millisecond precision.
+    - JSON field names are snake_case.
+    - Money is `{"currency": "EUR", "amount": "12.34"}`. `amount` is a string, rounded
+      half-up to 2 decimals. Different currencies are never summed together.
+    - Rates and thresholds are decimal **strings** in responses (for example `"1.5"`).
+      In requests they may be a JSON number or a string.
+    - Cost model rates are per **minute** of job duration.
+    - Ratios: `failure_rate` is a fraction from 0 to 1 (4 decimals).
+      `utilization_pct` is a percentage from 0 to 100.
+
+    **Roles.** Team roles are ranked `member` < `admin` < `owner`. A runner belongs to one
+    or more teams. Reading a runner needs any role in one of its teams; changing it
+    needs `admin`. A system admin (`user.is_admin`) can also manage the global cost model.
+servers:
+  - url: /api/v1
+    description: Same origin as the backend (the backend can also serve the built SPA).
+  - url: http://localhost:8080/api/v1
+    description: Local development (the default HTTP address; adjust to your config).
+
+tags:
+  - name: Health
+  - name: Auth
+    description: Login, logout, registration and the current user.
+  - name: Me
+  - name: Teams
+    description: Teams, members and runner assignments. Every user also has a personal team.
+  - name: Runners
+  - name: Jobs
+  - name: Pipelines
+  - name: Projects
+  - name: Reports
+    description: Job statistics reports (counts, durations, failure rates, time series).
+  - name: Cost
+    description: Cost models (rates) and cost reports.
+  - name: Insights
+    description: Detected runner problems (idle, zombie, underutilized, high failure rate, cost spike, sync failure).
+  - name: Alerts
+    description: Email alert rules on insights. A user gets one digest email per evaluation run.
+  - name: Dashboard
+  - name: Export
+  - name: Tracking
+    description: Anonymous front-page analytics events.
+
+security:
+  - session: []
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness check
+      security: []
+      responses:
+        "200":
+          description: The server is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      status: { type: string, const: ok }
+
+  # ---------------------------------------------------------------- Auth
+  /auth/gitlab/login:
+    get:
+      tags: [Auth]
+      summary: Start a GitLab OAuth login (browser navigation)
+      description: |
+        Navigate the browser here; do not call it with fetch or XHR. The server redirects
+        to GitLab. After consent, GitLab returns to `/auth/gitlab/callback`, which sets the
+        session cookie and redirects to the configured post-login URL (`GITLAB_POST_LOGIN_REDIRECT`).
+
+        On failure the redirect target carries `?login_error=<code>`, where `<code>` is one of:
+        - `invalid_state`: the login took too long or the link was reused; retry.
+        - `exchange_failed`
+        - `gitlab_error`
+        - `email_conflict`: the GitLab email already belongs to another account.
+        - `internal`
+
+        GitLab sign-in grants **read-only** GitLab access (`read_user`, `read_api`). Editing
+        runners needs a personal access token with the `api` scope (`PUT /me/gitlab/pat`).
+      security: []
+      responses:
+        "302":
+          description: Redirect to GitLab, or to the post-login URL with `login_error`.
+  /auth/gitlab/callback:
+    get:
+      tags: [Auth]
+      summary: GitLab OAuth callback (called by GitLab, not by the frontend)
+      security: []
+      parameters:
+        - { name: code, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+      responses:
+        "302":
+          description: Redirect to the post-login URL, carrying `login_error` on failure.
+  /auth/keycloak/login:
+    post:
+      tags: [Auth]
+      summary: Log in with Keycloak username and password
+      description: Only available when Keycloak is enabled on the server (otherwise 404). On success the session cookie is set.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string }
+                password: { type: string, format: password }
+      responses:
+        "200":
+          description: Logged in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserEnvelope" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "502": { $ref: "#/components/responses/Upstream" }
+  /auth/keycloak/register:
+    post:
+      tags: [Auth]
+      summary: Register a Keycloak account
+      description: |
+        Only available when Keycloak is enabled. The password must be at least 10
+        characters and contain a lower-case letter, an upper-case letter, a digit and a
+        non-alphanumeric character. Registration does not log the user in; call
+        `/auth/keycloak/login` afterwards.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, first_name, last_name]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, format: password, minLength: 10 }
+                first_name: { type: string }
+                last_name: { type: string }
+      responses:
+        "201":
+          description: Registered.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      status: { type: string, const: registered }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "502": { $ref: "#/components/responses/Upstream" }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Log out (ends the session; safe to call without one)
+      security: []
+      responses:
+        "204": { description: Logged out. }
+
+  # ---------------------------------------------------------------- Me
+  /me:
+    get:
+      tags: [Me]
+      summary: Current user and their GitLab connection status
+      description: Use it at app start to learn whether the user is logged in (a 401 means not logged in).
+      responses:
+        "200":
+          description: The current user.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    required: [user, gitlab]
+                    properties:
+                      user: { $ref: "#/components/schemas/User" }
+                      gitlab: { $ref: "#/components/schemas/GitlabStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /me/gitlab/pat:
+    put:
+      tags: [Me]
+      summary: Store a GitLab personal access token
+      description: |
+        The token is checked against GitLab and then stored encrypted. It is never
+        returned. `instance_url` must be one of the GitLab instances the server allows,
+        for example `https://gitlab.com` (it is normalized to `.../api/v4`).
+        A token with the `api` scope is needed to edit runners.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [instance_url, token]
+              properties:
+                instance_url: { type: string, format: uri, example: "https://gitlab.com" }
+                token: { type: string, format: password }
+      responses:
+        "204": { description: Stored. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422":
+          description: The instance is not allowed, the URL is invalid, or GitLab rejected the token ("token rejected by GitLab").
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "502": { $ref: "#/components/responses/Upstream" }
+    delete:
+      tags: [Me]
+      summary: Remove the stored personal access token
+      responses:
+        "204": { description: Removed (also when there was none). }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # ---------------------------------------------------------------- Teams
+  /teams:
+    get:
+      tags: [Teams]
+      summary: List the caller's teams
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+      responses:
+        "200":
+          description: Teams with the caller's role and counts.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ListMeta"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/TeamSummary" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    post:
+      tags: [Teams]
+      summary: Create a team (the caller becomes its owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TeamInput" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/TeamSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { description: "A team with this name already exists.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /teams/{id}:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+    get:
+      tags: [Teams]
+      summary: Get a team (any member)
+      responses:
+        "200":
+          description: The team and the caller's role.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/TeamWithRole" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Teams]
+      summary: Rename or describe a team (admin)
+      description: Personal teams cannot be changed (409).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TeamInput" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/TeamWithRole" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Teams]
+      summary: Delete a team (owner)
+      description: |
+        This also deletes the runners left without any team, together with their jobs.
+        Personal teams cannot be deleted (409).
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /teams/{id}/members:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+    get:
+      tags: [Teams]
+      summary: List members (any member)
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+      responses:
+        "200":
+          description: Members, ordered by user id.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ListMeta"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/Member" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [Teams]
+      summary: Add an existing user by email (admin)
+      description: |
+        The user must already have an account; otherwise the response is 404 "user not found".
+        `role` is `member` or `admin`. A personal team cannot have other members (409).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role]
+              properties:
+                email: { type: string, format: email }
+                role: { type: string, enum: [member, admin] }
+      responses:
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Member" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "User is already a member, or the team is personal.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /teams/{id}/members/{user_id}:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - { name: user_id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    put:
+      tags: [Teams]
+      summary: Change a member's role (admin), or transfer ownership (owner)
+      description: |
+        Role rules:
+        - `role: owner` transfers ownership; only the owner can do it, and the old owner becomes `admin`.
+        - Only the owner can change another admin's role.
+        - The owner's own role changes only through a transfer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [member, admin, owner] }
+      responses:
+        "204": { description: Changed. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Teams]
+      summary: Remove a member (admin), or leave the team (self)
+      description: |
+        Any member may remove themselves. Removing someone else needs `admin`, and
+        removing an admin needs the owner. The owner cannot be removed.
+      responses:
+        "204": { description: Removed. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /teams/{id}/runners:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+    get:
+      tags: [Teams]
+      summary: List the team's runners (any member)
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+      responses:
+        "200":
+          description: Runners assigned to the team.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ListMeta"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/TeamRunner" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /teams/{id}/runners/{runner_id}:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+      - { name: runner_id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    post:
+      tags: [Teams]
+      summary: Assign an already registered runner to the team (admin)
+      description: |
+        The caller must be a member of a team the runner already belongs to.
+        - An **exclusive** runner (`is_shared: false`) belongs to exactly one team.
+        - A **shared** runner can belong to several teams; each team sees all of its jobs.
+        - Teams have a plan-based runner limit; reaching it gives 409 "team runner limit reached (N)".
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SharingInput" }
+      responses:
+        "201":
+          description: Assigned.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Assignment" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    put:
+      tags: [Teams]
+      summary: Change whether the team's assignment is shared or exclusive (admin)
+      description: Making a runner exclusive while other teams also have it gives 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SharingInput" }
+      responses:
+        "200":
+          description: Changed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Assignment" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Teams]
+      summary: Remove the runner from the team (admin)
+      description: When the last team lets go of a runner, the runner and its jobs are deleted. `runner_deleted` tells you whether that happened.
+      responses:
+        "200":
+          description: Unassigned.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      runner_deleted: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- Runners
+  /runners:
+    get:
+      tags: [Runners]
+      summary: List the runners the caller can see
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - { name: team_id, in: query, description: Only this team's runners (the caller must be a member), schema: { type: integer, minimum: 1 } }
+        - { name: tag, in: query, description: Runners carrying this tag, schema: { type: string } }
+        - { name: status, in: query, description: "GitLab runner status, e.g. online, offline, stale, never_contacted", schema: { type: string } }
+        - { name: online, in: query, schema: { type: boolean } }
+      responses:
+        "200":
+          description: Runners, each listing only the caller's teams.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ListMeta"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/RunnerView" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    post:
+      tags: [Runners]
+      summary: Register a GitLab runner for monitoring
+      description: |
+        Reads the runner from GitLab with the caller's GitLab credentials, then assigns it
+        to `team_id` (the caller must be `admin` there) or, without `team_id`, to the
+        caller's personal team.
+        - If the runner is already registered by a team the caller is not in, the
+          response is 404.
+        - To add an already registered runner to another of your teams, use
+          `POST /teams/{id}/runners/{runner_id}`.
+        Use `GET /runners/from_gitlab` to offer the user a list of candidate runners.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [gitlab_runner_id]
+              properties:
+                gitlab_runner_id: { type: integer, minimum: 1, description: The runner id on GitLab }
+                team_id: { type: [integer, "null"], minimum: 1 }
+                is_shared: { type: boolean, default: false }
+      responses:
+        "201":
+          description: Registered.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/RunnerView" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { description: The caller is not an admin of the team, or GitLab denied access to the runner., content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "404": { description: Team not found, the runner was not found on GitLab, or it is owned by another team., content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/NoGitlabCredentials" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "502": { $ref: "#/components/responses/Upstream" }
+  /runners/from_gitlab:
+    get:
+      tags: [Runners]
+      summary: List the runners the caller's GitLab credential can see
+      description: Live call to GitLab. `registered_runner_id` is set for runners already registered here.
+      responses:
+        "200":
+          description: GitLab runners.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/GitlabRunner" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "412": { $ref: "#/components/responses/NoGitlabCredentials" }
+        "502": { $ref: "#/components/responses/Upstream" }
+  /runners/{id}:
+    parameters:
+      - $ref: "#/components/parameters/RunnerId"
+    get:
+      tags: [Runners]
+      summary: Get a runner (member of one of its teams)
+      responses:
+        "200":
+          description: The runner.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/RunnerView" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Runners]
+      summary: Edit a runner (admin of one of its teams)
+      description: |
+        Only the fields sent are changed. All of them except `sync_active` are written to
+        GitLab first, using the caller's GitLab credentials. If GitLab refuses, nothing
+        changes locally.
+        - Sending only `sync_active` makes no GitLab call.
+        - A GitLab refusal answers **422** with a message explaining that a token with the
+          `api` scope is needed. GitLab sign-in is read-only, so the user must add a
+          personal access token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RunnerUpdate" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/RunnerView" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/NoGitlabCredentials" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+        "502": { $ref: "#/components/responses/Upstream" }
+  /runners/{id}/sync_user:
+    parameters:
+      - $ref: "#/components/parameters/RunnerId"
+    put:
+      tags: [Runners]
+      summary: Choose whose GitLab credentials synchronize the runner (admin)
+      description: The target user must be a member of one of the runner's teams and have GitLab credentials for the runner's instance.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id]
+              properties:
+                user_id: { type: integer, minimum: 1 }
+      responses:
+        "204": { description: Changed. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  # ---------------------------------------------------------------- Jobs
+  /runners/{id}/jobs:
+    parameters:
+      - $ref: "#/components/parameters/RunnerId"
+    get:
+      tags: [Jobs]
+      summary: Search a runner's jobs (member)
+      description: Jobs are synchronized from GitLab every few minutes.
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - { name: name, in: query, description: Substring match on the job name, schema: { type: string } }
+        - { name: stage, in: query, description: Substring match, schema: { type: string } }
+        - { name: branch, in: query, description: Substring match, schema: { type: string } }
+        - name: status
+          in: query
+          description: One or more job statuses (repeat the parameter or comma-separate them)
+          style: form
+          explode: true
+          schema: { type: array, items: { $ref: "#/components/schemas/JobStatus" } }
+        - { name: pipeline_id, in: query, description: Local pipeline id, schema: { type: integer, minimum: 1 } }
+        - { name: project_id, in: query, description: Local project id, schema: { type: integer, minimum: 1 } }
+        - { name: created_from, in: query, schema: { type: string, format: date-time } }
+        - { name: created_to, in: query, schema: { type: string, format: date-time } }
+        - { name: started_from, in: query, schema: { type: string, format: date-time } }
+        - { name: started_to, in: query, schema: { type: string, format: date-time } }
+        - { name: finished_from, in: query, schema: { type: string, format: date-time } }
+        - { name: finished_to, in: query, schema: { type: string, format: date-time } }
+        - { name: order, in: query, description: By created_at, schema: { type: string, enum: [asc, desc], default: desc } }
+      responses:
+        "200":
+          description: Jobs.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ListMeta"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/Job" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /runners/{id}/jobs/latest:
+    parameters:
+      - $ref: "#/components/parameters/RunnerId"
+    get:
+      tags: [Jobs]
+      summary: The runner's most recent jobs (member)
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+      responses:
+        "200":
+          description: Newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Job" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /statistics:
+    get:
+      tags: [Jobs]
+      summary: Search jobs across every visible runner with the report filter
+      description: |
+        Use this for a filterable job table. `bucket` is accepted but has no effect here.
+        For CSV/JSON downloads of the same selection, use `/export/jobs.csv` and `/export/jobs.json`.
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/FilterFrom"
+        - $ref: "#/components/parameters/FilterTo"
+        - $ref: "#/components/parameters/FilterTeamId"
+        - $ref: "#/components/parameters/FilterRunnerId"
+        - $ref: "#/components/parameters/FilterProjectId"
+        - $ref: "#/components/parameters/FilterTag"
+        - $ref: "#/components/parameters/FilterStatus"
+        - $ref: "#/components/parameters/FilterBranch"
+        - $ref: "#/components/parameters/FilterName"
+      responses:
+        "200":
+          description: Jobs.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ListMeta"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/Job" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  # ---------------------------------------------------------------- Pipelines
+  /runners/{id}/pipelines:
+    parameters:
+      - $ref: "#/components/parameters/RunnerId"
+    get:
+      tags: [Pipelines]
+      summary: Pipelines that ran jobs on the runner (member)
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - { name: status, in: query, schema: { type: string } }
+        - { name: ref, in: query, description: Branch or tag, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: Pipelines.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ListMeta"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/Pipeline" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /pipelines/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      tags: [Pipelines]
+      summary: A pipeline with its project and the jobs the caller can see
+      responses:
+        "200":
+          description: Pipeline detail. `jobs` contains only jobs that ran on runners visible to the caller.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    required: [pipeline, jobs]
+                    properties:
+                      pipeline: { $ref: "#/components/schemas/Pipeline" }
+                      project: { oneOf: [ { $ref: "#/components/schemas/Project" }, { type: "null" } ] }
+                      jobs: { type: array, items: { $ref: "#/components/schemas/Job" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- Projects
+  /projects:
+    get:
+      tags: [Projects]
+      summary: Projects with jobs on runners the caller can see
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - { name: q, in: query, description: Substring search in name or path, schema: { type: string } }
+      responses:
+        "200":
+          description: Projects.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ListMeta"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/Project" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /projects/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      tags: [Projects]
+      summary: Get a project
+      responses:
+        "200":
+          description: The project.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      project: { $ref: "#/components/schemas/Project" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- Reports
+  /reports/summary:
+    get:
+      tags: [Reports]
+      summary: Totals, time series and status counts across the filter scope
+      parameters: &reportFilter
+        - $ref: "#/components/parameters/FilterFrom"
+        - $ref: "#/components/parameters/FilterTo"
+        - $ref: "#/components/parameters/FilterTeamId"
+        - $ref: "#/components/parameters/FilterRunnerId"
+        - $ref: "#/components/parameters/FilterProjectId"
+        - $ref: "#/components/parameters/FilterTag"
+        - $ref: "#/components/parameters/FilterStatus"
+        - $ref: "#/components/parameters/FilterBranch"
+        - $ref: "#/components/parameters/FilterName"
+        - $ref: "#/components/parameters/FilterBucket"
+      responses:
+        "200":
+          description: Summary.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/SummaryReport" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /reports/runners/{id}:
+    parameters:
+      - $ref: "#/components/parameters/RunnerId"
+    get:
+      tags: [Reports]
+      summary: Report on one runner
+      description: The path id replaces any `runner_id` in the query. The other filters still apply.
+      parameters: *reportFilter
+      responses:
+        "200":
+          description: Runner report.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      runner: { $ref: "#/components/schemas/Runner" }
+                      totals: { $ref: "#/components/schemas/Stats" }
+                      series: { type: array, items: { $ref: "#/components/schemas/SeriesPoint" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /reports/teams/{id}:
+    parameters:
+      - $ref: "#/components/parameters/TeamId"
+    get:
+      tags: [Reports]
+      summary: Report on one team, broken down by runner
+      description: The path id replaces any `team_id` in the query.
+      parameters: *reportFilter
+      responses:
+        "200":
+          description: Team report.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      team: { $ref: "#/components/schemas/Team" }
+                      totals: { $ref: "#/components/schemas/Stats" }
+                      series: { type: array, items: { $ref: "#/components/schemas/SeriesPoint" } }
+                      by_runner: { type: array, items: { $ref: "#/components/schemas/Breakdown" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /reports/projects/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      tags: [Reports]
+      summary: Report on one project (jobs on visible runners only), broken down by runner
+      description: The path id replaces any `project_id` in the query.
+      parameters: *reportFilter
+      responses:
+        "200":
+          description: Project report.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      project: { $ref: "#/components/schemas/Project" }
+                      totals: { $ref: "#/components/schemas/Stats" }
+                      series: { type: array, items: { $ref: "#/components/schemas/SeriesPoint" } }
+                      by_runner: { type: array, items: { $ref: "#/components/schemas/Breakdown" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /reports/tags:
+    get:
+      tags: [Reports]
+      summary: Statistics grouped by runner tag
+      description: A job counts under every tag of its runner, so the groups overlap.
+      parameters: *reportFilter
+      responses:
+        "200":
+          description: Tags report.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      by_tag: { type: array, items: { $ref: "#/components/schemas/Breakdown" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  # ---------------------------------------------------------------- Cost
+  /cost_models:
+    get:
+      tags: [Cost]
+      summary: List the global cost models and those of the caller's teams
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - { name: team_id, in: query, description: One of the caller's teams, schema: { type: integer, minimum: 1 } }
+        - { name: type, in: query, schema: { $ref: "#/components/schemas/CostModelType" } }
+      responses:
+        "200":
+          description: Cost models.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ListMeta"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/CostModel" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    post:
+      tags: [Cost]
+      summary: Create a cost model (team admin; a system admin for `global`)
+      description: |
+        A cost model sets the price per minute of job duration. The fields required
+        depend on `type`:
+
+        | type | team_id | runner_id | tag |
+        |---|---|---|---|
+        | `global` | – | – | – |
+        | `per_team` | required | – | – |
+        | `per_runner` | required | required | – |
+        | `per_tag` | required | – | required |
+
+        Precedence when pricing a runner's jobs: per_runner > per_tag > per_team > global.
+        There is one model per scope; a duplicate gives 409. The scope of a model never changes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CostModelCreate" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/CostModel" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /cost_models/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    put:
+      tags: [Cost]
+      summary: Change a model's rate and currency
+      description: Send both `rate` and `currency`. Sending `type`, `team_id`, `runner_id` or `tag` gives 422 ("the scope of a cost model cannot change").
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rate, currency]
+              properties:
+                rate: { $ref: "#/components/schemas/DecimalInput" }
+                currency: { $ref: "#/components/schemas/Currency" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/CostModel" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Cost]
+      summary: Delete a cost model
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /reports/cost:
+    get:
+      tags: [Cost]
+      summary: Cost breakdown of the jobs in scope
+      description: Jobs of runners without any applicable cost model are not priced. They are counted in `unpriced_jobs`, never as zero cost.
+      parameters:
+        - $ref: "#/components/parameters/FilterFrom"
+        - $ref: "#/components/parameters/FilterTo"
+        - $ref: "#/components/parameters/FilterTeamId"
+        - $ref: "#/components/parameters/FilterRunnerId"
+        - $ref: "#/components/parameters/FilterProjectId"
+        - $ref: "#/components/parameters/FilterTag"
+        - $ref: "#/components/parameters/FilterStatus"
+        - $ref: "#/components/parameters/FilterBranch"
+        - $ref: "#/components/parameters/FilterName"
+        - $ref: "#/components/parameters/CostGroupBy"
+      responses:
+        "200":
+          description: Cost report.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/CostReport" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /reports/cost/trends:
+    get:
+      tags: [Cost]
+      summary: Cost per time bucket
+      description: The series is dense (one point per bucket from the bucket containing `from` up to `to`), and every currency seen in the range appears in every point.
+      parameters: *reportFilter
+      responses:
+        "200":
+          description: Trend points.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/TrendPoint" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /reports/cost/top_jobs:
+    get:
+      tags: [Cost]
+      summary: The most expensive jobs, per currency
+      parameters:
+        - $ref: "#/components/parameters/FilterFrom"
+        - $ref: "#/components/parameters/FilterTo"
+        - $ref: "#/components/parameters/FilterTeamId"
+        - $ref: "#/components/parameters/FilterRunnerId"
+        - $ref: "#/components/parameters/FilterProjectId"
+        - $ref: "#/components/parameters/FilterTag"
+        - $ref: "#/components/parameters/FilterStatus"
+        - $ref: "#/components/parameters/FilterBranch"
+        - $ref: "#/components/parameters/FilterName"
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 10 } }
+      responses:
+        "200":
+          description: A map from currency code to jobs, most expensive first. An empty map is `{}`.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: { type: array, items: { $ref: "#/components/schemas/JobCost" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /reports/cost/top_runners:
+    get:
+      tags: [Cost]
+      summary: The most expensive runners, per currency
+      parameters:
+        - $ref: "#/components/parameters/FilterFrom"
+        - $ref: "#/components/parameters/FilterTo"
+        - $ref: "#/components/parameters/FilterTeamId"
+        - $ref: "#/components/parameters/FilterRunnerId"
+        - $ref: "#/components/parameters/FilterProjectId"
+        - $ref: "#/components/parameters/FilterTag"
+        - $ref: "#/components/parameters/FilterStatus"
+        - $ref: "#/components/parameters/FilterBranch"
+        - $ref: "#/components/parameters/FilterName"
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 10 } }
+      responses:
+        "200":
+          description: A map from currency code to runners, most expensive first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: { type: array, items: { $ref: "#/components/schemas/RunnerCost" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /reports/cost/anomalies:
+    get:
+      tags: [Cost]
+      summary: Days whose cost is unusually high
+      description: Compares each day in `[from, to)` with the mean of the preceding baseline days (server configuration), per currency.
+      parameters:
+        - $ref: "#/components/parameters/FilterFrom"
+        - $ref: "#/components/parameters/FilterTo"
+        - $ref: "#/components/parameters/FilterTeamId"
+        - $ref: "#/components/parameters/FilterRunnerId"
+        - $ref: "#/components/parameters/FilterProjectId"
+        - $ref: "#/components/parameters/FilterTag"
+        - $ref: "#/components/parameters/FilterStatus"
+        - $ref: "#/components/parameters/FilterBranch"
+        - $ref: "#/components/parameters/FilterName"
+      responses:
+        "200":
+          description: Anomalous days.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Anomaly" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  # ---------------------------------------------------------------- Insights
+  /insights:
+    get:
+      tags: [Insights]
+      summary: Insights of the runners the caller can see
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/InsightStatus"
+        - $ref: "#/components/parameters/InsightType"
+        - $ref: "#/components/parameters/InsightSeverity"
+        - name: runner_id
+          in: query
+          description: Restrict to these runners (repeat or comma-separate). A runner the caller can't see gives 404.
+          style: form
+          explode: true
+          schema: { type: array, items: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: Insights.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ListMeta"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/Insight" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /runners/{id}/insights:
+    parameters:
+      - $ref: "#/components/parameters/RunnerId"
+    get:
+      tags: [Insights]
+      summary: Insights of one runner
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/InsightStatus"
+        - $ref: "#/components/parameters/InsightType"
+        - $ref: "#/components/parameters/InsightSeverity"
+      responses:
+        "200":
+          description: Insights.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ListMeta"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/Insight" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /insights/{id}/resolve:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    put:
+      tags: [Insights]
+      summary: Resolve an insight manually (admin of one of the runner's teams)
+      description: |
+        Insights also resolve on their own when the condition clears.
+        - If the condition persists, a manually resolved insight is not reopened for a
+          snooze period (server configuration).
+        - After that, a new insight row is created.
+      responses:
+        "200":
+          description: Resolved insight.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Insight" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "Insight already resolved.", content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+
+  # ---------------------------------------------------------------- Alerts
+  /alert_rules:
+    get:
+      tags: [Alerts]
+      summary: The caller's alert rules
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+      responses:
+        "200":
+          description: Rules.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ListMeta"
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: "#/components/schemas/AlertRule" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    post:
+      tags: [Alerts]
+      summary: Create an alert rule
+      description: |
+        The rule emails the caller about **new** insights on runners they can see, or only
+        on `team_id`'s runners when it is set. Each insight is emailed once per rule. All
+        matches of one evaluation run arrive in a single digest email.
+
+        Which insight types each rule type watches, and what `threshold` compares with:
+
+        | type | insight types | `threshold` compares |
+        |---|---|---|
+        | `cost_spike` | cost_spike | % increase |
+        | `high_failure_rate` | high_failure_rate | failure % |
+        | `runner_inactivity` | idle, underutilized | idle hours (for `idle`; ignored for `underutilized`) |
+        | `runner_health` | zombie, sync_failure | offline hours (for `zombie`; ignored for `sync_failure`) |
+
+        An insight passes when `details.value >= threshold`; a null threshold matches
+        everything. The threshold must be ≥ 0, with at most 6 decimals and below 1e12.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type]
+              properties:
+                type: { $ref: "#/components/schemas/AlertRuleType" }
+                team_id: { type: [integer, "null"], minimum: 1, description: A team the caller is a member of }
+                threshold: { $ref: "#/components/schemas/NullableDecimalInput" }
+                enabled: { type: boolean, default: true }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/AlertRule" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /alert_rules/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    put:
+      tags: [Alerts]
+      summary: Update one of the caller's rules
+      description: |
+        Field rules:
+        - `enabled` is required.
+        - `team_id` and `threshold` change only when present; send `null` to clear them.
+        - `type` cannot change (422).
+        - Another user's rule is 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+                team_id: { type: [integer, "null"], minimum: 1 }
+                threshold: { $ref: "#/components/schemas/NullableDecimalInput" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/AlertRule" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+    delete:
+      tags: [Alerts]
+      summary: Delete one of the caller's rules
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- Dashboard
+  /dashboard/overview:
+    get:
+      tags: [Dashboard]
+      summary: Headline numbers for the home screen
+      description: |
+        The filter (`team_id`, `runner_id`, `tag`) only decides **which runners** count.
+        `from`/`to` are ignored. Each figure has its own fixed window:
+        - `running_jobs` and `pending_jobs`: current state.
+        - `failures_24h`: the last 24 hours.
+        - `cost_today`: since 00:00 UTC.
+        - `recent_failures`: the 10 newest failed jobs, whatever their age.
+
+        `open_insights` holds open-insight counts by severity.
+      parameters:
+        - $ref: "#/components/parameters/FilterTeamId"
+        - $ref: "#/components/parameters/FilterRunnerId"
+        - $ref: "#/components/parameters/FilterTag"
+      responses:
+        "200":
+          description: Overview.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/Overview" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /dashboard/runner_utilization:
+    get:
+      tags: [Dashboard]
+      summary: Busy time versus capacity per runner over the window
+      description: "`capacity_seconds = window_seconds × max(1, max_concurrent)`, and `utilization_pct = min(100, busy/capacity × 100)`, rounded to 1 decimal. Sorted by utilization, highest first."
+      parameters:
+        - $ref: "#/components/parameters/FilterFrom"
+        - $ref: "#/components/parameters/FilterTo"
+        - $ref: "#/components/parameters/FilterTeamId"
+        - $ref: "#/components/parameters/FilterRunnerId"
+        - $ref: "#/components/parameters/FilterProjectId"
+        - $ref: "#/components/parameters/FilterTag"
+        - $ref: "#/components/parameters/FilterStatus"
+        - $ref: "#/components/parameters/FilterBranch"
+        - $ref: "#/components/parameters/FilterName"
+      responses:
+        "200":
+          description: Utilization.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    required: [window_seconds, runners]
+                    properties:
+                      window_seconds: { type: number }
+                      runners: { type: array, items: { $ref: "#/components/schemas/Utilization" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /dashboard/top_offenders:
+    get:
+      tags: [Dashboard]
+      summary: Most expensive and most failing runners, projects and jobs
+      description: |
+        `by_cost` lists the most expensive runners, projects and jobs, per currency.
+        `by_failure_rate` lists runners and projects ranked by `failure_rate` (a 0–1
+        fraction). Only entities with at least the configured number of finished jobs
+        (default 10) in the window are listed. Jobs without a project are left out of
+        the project lists.
+      parameters:
+        - $ref: "#/components/parameters/FilterFrom"
+        - $ref: "#/components/parameters/FilterTo"
+        - $ref: "#/components/parameters/FilterTeamId"
+        - $ref: "#/components/parameters/FilterRunnerId"
+        - $ref: "#/components/parameters/FilterProjectId"
+        - $ref: "#/components/parameters/FilterTag"
+        - $ref: "#/components/parameters/FilterStatus"
+        - $ref: "#/components/parameters/FilterBranch"
+        - $ref: "#/components/parameters/FilterName"
+        - { name: limit, in: query, description: Entries per list (per currency for cost lists), schema: { type: integer, minimum: 1, maximum: 50, default: 5 } }
+      responses:
+        "200":
+          description: Top offenders.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: "#/components/schemas/TopOffenders" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  # ---------------------------------------------------------------- Export
+  /export/jobs.csv:
+    get:
+      tags: [Export]
+      summary: Download the jobs matching the filter as CSV
+      description: |
+        This takes the same filter as `/statistics`. Trigger a download, for example
+        with a link or `window.location`; the session cookie must be sent.
+        - At most 100 000 rows. A larger selection gives 422 ("export exceeds 100000 rows;
+          narrow the filter") **before** any data is sent.
+        - Rows are ordered by `created_at`, then `id`.
+        - Times are RFC 3339 UTC; NULL times are empty cells.
+        - Cells starting with `=`, `+`, `-`, `@`, tab or CR are prefixed with `'`
+          (spreadsheet formula guard).
+        - If the server fails mid-stream, the connection is dropped, so the download
+          fails rather than producing a silently truncated file.
+
+        Columns: `id, gitlab_job_id, runner_id, runner_description, project, gitlab_pipeline_id, name, stage, status, branch, created_at, started_at, finished_at, duration_seconds, queued_duration_seconds, web_url`.
+      parameters:
+        - $ref: "#/components/parameters/FilterFrom"
+        - $ref: "#/components/parameters/FilterTo"
+        - $ref: "#/components/parameters/FilterTeamId"
+        - $ref: "#/components/parameters/FilterRunnerId"
+        - $ref: "#/components/parameters/FilterProjectId"
+        - $ref: "#/components/parameters/FilterTag"
+        - $ref: "#/components/parameters/FilterStatus"
+        - $ref: "#/components/parameters/FilterBranch"
+        - $ref: "#/components/parameters/FilterName"
+      responses:
+        "200":
+          description: 'CSV file, `Content-Disposition: attachment; filename="jobs-YYYYMMDD-YYYYMMDD.csv"`.'
+          content:
+            text/csv:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /export/jobs.json:
+    get:
+      tags: [Export]
+      summary: Download the jobs matching the filter as a JSON array
+      description: Same filter, cap and ordering as the CSV export. The body is a bare JSON array, with **no** `data` envelope.
+      parameters:
+        - $ref: "#/components/parameters/FilterFrom"
+        - $ref: "#/components/parameters/FilterTo"
+        - $ref: "#/components/parameters/FilterTeamId"
+        - $ref: "#/components/parameters/FilterRunnerId"
+        - $ref: "#/components/parameters/FilterProjectId"
+        - $ref: "#/components/parameters/FilterTag"
+        - $ref: "#/components/parameters/FilterStatus"
+        - $ref: "#/components/parameters/FilterBranch"
+        - $ref: "#/components/parameters/FilterName"
+      responses:
+        "200":
+          description: 'JSON file, `Content-Disposition: attachment; filename="jobs-YYYYMMDD-YYYYMMDD.json"`.'
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/ExportJobRow" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+  /export/cost_report.csv:
+    get:
+      tags: [Export]
+      summary: Download the cost report as CSV
+      description: |
+        This contains the rows of `/reports/cost`, with one row per group and currency.
+        A group with only unpriced jobs gives one row with empty `currency` and `amount`.
+
+        Columns: `group_key, group_id, label, currency, amount, job_count, duration_seconds, unpriced_jobs`.
+      parameters:
+        - $ref: "#/components/parameters/FilterFrom"
+        - $ref: "#/components/parameters/FilterTo"
+        - $ref: "#/components/parameters/FilterTeamId"
+        - $ref: "#/components/parameters/FilterRunnerId"
+        - $ref: "#/components/parameters/FilterProjectId"
+        - $ref: "#/components/parameters/FilterTag"
+        - $ref: "#/components/parameters/FilterStatus"
+        - $ref: "#/components/parameters/FilterBranch"
+        - $ref: "#/components/parameters/FilterName"
+        - $ref: "#/components/parameters/CostGroupBy"
+      responses:
+        "200":
+          description: 'CSV file, `Content-Disposition: attachment; filename="cost-report-YYYYMMDD-YYYYMMDD.csv"`.'
+          content:
+            text/csv:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+  # ---------------------------------------------------------------- Tracking
+  /tracking:
+    post:
+      tags: [Tracking]
+      summary: Record an anonymous front-page event
+      description: No login needed. The first call sets an anonymous session cookie so that later events can be correlated.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [visit, call_to_action, leave, register] }
+                target: { type: string, maxLength: 1000 }
+                referrer: { type: string, maxLength: 1000 }
+      responses:
+        "204": { description: Recorded. }
+        "422": { $ref: "#/components/responses/ValidationFailed" }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: GILMO_SESSION
+      description: Server-side session cookie set by login. Send requests with credentials.
+
+  parameters:
+    Page: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+    PerPage: { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+    TeamId: { name: id, in: path, required: true, description: Team id, schema: { type: integer, minimum: 1 } }
+    RunnerId: { name: id, in: path, required: true, description: Runner id (local, not the GitLab id), schema: { type: integer, minimum: 1 } }
+    FilterFrom: { name: from, in: query, description: "Window start, inclusive (RFC 3339). Default: `to` minus 30 days.", schema: { type: string, format: date-time } }
+    FilterTo: { name: to, in: query, description: "Window end, exclusive (RFC 3339). Default: now. The window is at most 366 days.", schema: { type: string, format: date-time } }
+    FilterTeamId:
+      name: team_id
+      in: query
+      description: Only runners of these teams (the caller must be a member of each). Repeat or comma-separate.
+      style: form
+      explode: true
+      schema: { type: array, items: { type: integer, minimum: 1 } }
+    FilterRunnerId:
+      name: runner_id
+      in: query
+      description: Only these runners (each must be visible). Repeat or comma-separate.
+      style: form
+      explode: true
+      schema: { type: array, items: { type: integer, minimum: 1 } }
+    FilterProjectId:
+      name: project_id
+      in: query
+      description: Only jobs of these projects. Repeat or comma-separate.
+      style: form
+      explode: true
+      schema: { type: array, items: { type: integer, minimum: 1 } }
+    FilterTag:
+      name: tag
+      in: query
+      description: Only runners carrying any of these tags. Repeat or comma-separate.
+      style: form
+      explode: true
+      schema: { type: array, items: { type: string } }
+    FilterStatus:
+      name: status
+      in: query
+      description: Job status, exact match; several values are ORed.
+      style: form
+      explode: true
+      schema: { type: array, items: { $ref: "#/components/schemas/JobStatus" } }
+    FilterBranch:
+      name: branch
+      in: query
+      description: Job branch, exact match; several values are ORed.
+      style: form
+      explode: true
+      schema: { type: array, items: { type: string } }
+    FilterName:
+      name: name
+      in: query
+      description: Job name, exact match; several values are ORed.
+      style: form
+      explode: true
+      schema: { type: array, items: { type: string } }
+    FilterBucket: { name: bucket, in: query, description: Time-series granularity (UTC; weeks start on Monday), schema: { type: string, enum: [hour, day, week, month], default: day } }
+    CostGroupBy: { name: group_by, in: query, schema: { type: string, enum: [runner, team, project, tag, none], default: runner } }
+    InsightStatus: { name: status, in: query, schema: { type: string, enum: [open, resolved, all], default: open } }
+    InsightType:
+      name: type
+      in: query
+      style: form
+      explode: true
+      schema: { type: array, items: { $ref: "#/components/schemas/InsightType" } }
+    InsightSeverity:
+      name: severity
+      in: query
+      style: form
+      explode: true
+      schema: { type: array, items: { $ref: "#/components/schemas/InsightSeverity" } }
+
+  responses:
+    Unauthorized:
+      description: "`unauthorized`: no valid session (or invalid login credentials)."
+      content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } }
+    Forbidden:
+      description: "`forbidden`: the caller's team role is too low."
+      content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } }
+    NotFound:
+      description: "`not_found`: the resource doesn't exist or isn't visible to the caller."
+      content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } }
+    Conflict:
+      description: "`conflict`: the action clashes with the current state (see `message`)."
+      content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } }
+    ValidationFailed:
+      description: "`validation_failed`: invalid input (see `message`)."
+      content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } }
+    NoGitlabCredentials:
+      description: "`gitlab_credentials_missing`: the user must log in with GitLab or add a personal access token."
+      content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } }
+    Upstream:
+      description: "`gitlab_error` or `keycloak_error`: the upstream service failed."
+      content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } }
+
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [unauthorized, forbidden, not_found, conflict, validation_failed, gitlab_credentials_missing, gitlab_error, keycloak_error, internal]
+            message: { type: string }
+    ListMeta:
+      type: object
+      required: [data, meta]
+      properties:
+        meta:
+          type: object
+          required: [page, per_page, total]
+          properties:
+            page: { type: integer }
+            per_page: { type: integer }
+            total: { type: integer, description: Total matching items across all pages }
+
+    Money:
+      type: object
+      required: [currency, amount]
+      properties:
+        currency: { $ref: "#/components/schemas/Currency" }
+        amount: { type: string, pattern: '^-?\d+\.\d{2}$', example: "12.34" }
+    Moneys:
+      type: array
+      description: One entry per currency, sorted by currency. An empty list means no priced jobs.
+      items: { $ref: "#/components/schemas/Money" }
+    Currency: { type: string, pattern: "^[A-Z]{3}$", example: EUR }
+    Decimal: { type: string, description: Decimal number as a string, example: "1.5" }
+    DecimalInput:
+      oneOf: [ { type: number }, { type: string } ]
+      description: Decimal number as a JSON number or string (a string is safest for exact values). At most 6 decimals, ≥ 0 and below 1e12.
+    NullableDecimalInput:
+      oneOf: [ { type: number }, { type: string }, { type: "null" } ]
+
+    User:
+      type: object
+      properties:
+        id: { type: integer }
+        email: { type: string, format: email }
+        username: { type: string }
+        full_name: { type: string }
+        is_admin: { type: boolean, description: System admin (can manage the global cost model) }
+        gitlab_user_id: { type: integer, description: Present for users who have logged in with GitLab }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    UserEnvelope:
+      type: object
+      properties:
+        data: { $ref: "#/components/schemas/User" }
+    GitlabStatus:
+      type: object
+      description: Which GitLab credentials the user has. Tokens are never returned.
+      properties:
+        has_oauth: { type: boolean, description: Logged in through GitLab OAuth (read-only scopes) }
+        has_pat: { type: boolean, description: Has a personal access token stored }
+        instance_url: { type: string, description: The OAuth instance (normalized, ends with /api/v4) }
+        pat_instance_url: { type: string, description: The personal access token's instance }
+
+    TeamRole: { type: string, enum: [member, admin, owner] }
+    Team:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        description: { type: string }
+        owner_id: { type: integer }
+        is_personal: { type: boolean, description: Every user has one personal team; it can't be renamed, deleted or shared with members }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TeamInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 1000 }
+    TeamSummary:
+      type: object
+      properties:
+        team: { $ref: "#/components/schemas/Team" }
+        role: { $ref: "#/components/schemas/TeamRole" }
+        member_count: { type: integer }
+        runner_count: { type: integer }
+    TeamWithRole:
+      type: object
+      properties:
+        team: { $ref: "#/components/schemas/Team" }
+        role: { $ref: "#/components/schemas/TeamRole" }
+    Member:
+      type: object
+      properties:
+        user_id: { type: integer }
+        email: { type: string }
+        username: { type: string }
+        full_name: { type: string }
+        role: { $ref: "#/components/schemas/TeamRole" }
+    SharingInput:
+      type: object
+      required: [is_shared]
+      properties:
+        is_shared: { type: boolean }
+    Assignment:
+      type: object
+      properties:
+        team_id: { type: integer }
+        runner_id: { type: integer }
+        is_shared: { type: boolean }
+    TeamRunner:
+      type: object
+      properties:
+        runner: { $ref: "#/components/schemas/Runner" }
+        is_shared: { type: boolean }
+        assigned_at: { type: string, format: date-time }
+
+    Runner:
+      type: object
+      properties:
+        id: { type: integer, description: Local id; use it in every runner path }
+        instance_url: { type: string }
+        gitlab_runner_id: { type: integer }
+        description: { type: string }
+        active: { type: boolean }
+        paused: { type: boolean }
+        online: { type: boolean }
+        status: { type: string, description: "GitLab status: online, offline, stale, never_contacted, ..." }
+        runner_type: { type: string, description: "instance_type, group_type or project_type" }
+        run_untagged: { type: boolean }
+        gitlab_is_shared: { type: boolean, description: Shared on GitLab (not the team sharing) }
+        platform: { type: string }
+        locked: { type: boolean }
+        maximum_timeout: { type: integer, description: Seconds; 0 means none }
+        contacted_at: { type: [string, "null"], format: date-time }
+        max_concurrent: { type: integer, description: Concurrent jobs the runner handles (used for utilization) }
+        sync_active: { type: boolean, description: Whether jobs are synchronized from GitLab }
+        sync_user_id: { type: [integer, "null"], description: User whose GitLab credentials synchronize the runner }
+        registered_by: { type: integer }
+        last_job_id: { type: [integer, "null"], description: Highest GitLab job id synchronized }
+        last_synced_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        tags: { type: array, items: { type: string } }
+    RunnerView:
+      allOf:
+        - $ref: "#/components/schemas/Runner"
+        - type: object
+          properties:
+            teams:
+              type: array
+              description: Only the caller's own teams; other teams sharing the runner are not revealed.
+              items:
+                type: object
+                properties:
+                  id: { type: integer }
+                  name: { type: string }
+                  is_shared: { type: boolean }
+    RunnerUpdate:
+      type: object
+      description: Every field is optional; only the fields sent change.
+      properties:
+        description: { type: string, maxLength: 1000 }
+        paused: { type: boolean }
+        tags: { type: array, maxItems: 100, items: { type: string, minLength: 1, maxLength: 255 } }
+        run_untagged: { type: boolean }
+        maximum_timeout: { type: integer, minimum: 0 }
+        locked: { type: boolean }
+        sync_active: { type: boolean, description: Local only (no GitLab call) }
+    GitlabRunner:
+      type: object
+      properties:
+        id: { type: integer, description: GitLab runner id (use it as gitlab_runner_id when registering) }
+        description: { type: string }
+        name: { type: string }
+        paused: { type: boolean }
+        active: { type: boolean }
+        is_shared: { type: boolean }
+        runner_type: { type: string }
+        online: { type: boolean }
+        status: { type: string }
+        registered_runner_id: { type: [integer, "null"], description: Local runner id when already registered }
+
+    JobStatus:
+      type: string
+      description: GitLab job status
+      enum: [created, pending, running, waiting_for_resource, preparing, scheduled, success, failed, canceled, skipped, manual]
+    Job:
+      type: object
+      properties:
+        id: { type: integer }
+        runner_id: { type: integer }
+        gitlab_job_id: { type: integer }
+        project_id: { type: [integer, "null"] }
+        pipeline_id: { type: [integer, "null"] }
+        name: { type: string }
+        stage: { type: string }
+        status: { $ref: "#/components/schemas/JobStatus" }
+        branch: { type: string }
+        web_url: { type: string }
+        created_at: { type: string, format: date-time }
+        started_at: { type: [string, "null"], format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+        duration: { type: number, description: Seconds }
+        queued_duration: { type: number, description: Seconds }
+        synced_at: { type: string, format: date-time }
+    Pipeline:
+      type: object
+      properties:
+        id: { type: integer }
+        instance_url: { type: string }
+        gitlab_pipeline_id: { type: integer }
+        project_id: { type: [integer, "null"] }
+        iid: { type: integer }
+        ref: { type: string }
+        status: { type: string }
+        web_url: { type: string }
+        created_at: { type: [string, "null"], format: date-time }
+        updated_at: { type: [string, "null"], format: date-time }
+    Project:
+      type: object
+      properties:
+        id: { type: integer }
+        instance_url: { type: string }
+        gitlab_project_id: { type: integer }
+        name: { type: string }
+        path_with_namespace: { type: string }
+        web_url: { type: string }
+
+    Stats:
+      type: object
+      properties:
+        job_count: { type: integer }
+        duration_seconds: { type: number }
+        avg_duration_seconds: { type: number }
+        status_counts: { type: object, additionalProperties: { type: integer }, example: { success: 40, failed: 3 } }
+        failure_rate: { type: number, minimum: 0, maximum: 1, description: "failed / (failed + success), 4 decimals" }
+    SeriesPoint:
+      description: The Stats of one time bucket, with its fields inlined next to bucket_start.
+      allOf:
+        - type: object
+          properties:
+            bucket_start: { type: string, format: date-time }
+        - $ref: "#/components/schemas/Stats"
+    Breakdown:
+      type: object
+      properties:
+        key: { type: string, description: Group key (a runner id as a string, or a tag) }
+        id: { type: integer, description: Entity id when the group is an entity (omitted for tags) }
+        label: { type: string, description: Display name }
+        stats: { $ref: "#/components/schemas/Stats" }
+    SummaryReport:
+      type: object
+      properties:
+        runner_count: { type: integer }
+        totals: { $ref: "#/components/schemas/Stats" }
+        series: { type: array, items: { $ref: "#/components/schemas/SeriesPoint" } }
+        by_status: { type: object, additionalProperties: { type: integer } }
+
+    CostModelType: { type: string, enum: [global, per_team, per_runner, per_tag] }
+    CostModel:
+      type: object
+      properties:
+        id: { type: integer }
+        type: { $ref: "#/components/schemas/CostModelType" }
+        team_id: { type: [integer, "null"] }
+        runner_id: { type: [integer, "null"] }
+        tag: { type: [string, "null"] }
+        rate: { $ref: "#/components/schemas/Decimal" }
+        currency: { $ref: "#/components/schemas/Currency" }
+        created_by: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CostModelCreate:
+      type: object
+      required: [type, rate, currency]
+      properties:
+        type: { $ref: "#/components/schemas/CostModelType" }
+        team_id: { type: [integer, "null"] }
+        runner_id: { type: [integer, "null"] }
+        tag: { type: [string, "null"], minLength: 1, maxLength: 255, description: Case-sensitive }
+        rate: { $ref: "#/components/schemas/DecimalInput" }
+        currency: { $ref: "#/components/schemas/Currency" }
+    CostReport:
+      type: object
+      properties:
+        totals: { $ref: "#/components/schemas/Moneys" }
+        unpriced_jobs: { type: integer, description: Jobs on runners without an applicable cost model }
+        groups:
+          type: array
+          items:
+            type: object
+            properties:
+              key: { type: string }
+              id: { type: integer, description: Entity id (omitted for tag and none groups) }
+              label: { type: string, description: 'Display name; "(no project)" for jobs without a project' }
+              costs: { $ref: "#/components/schemas/Moneys" }
+              job_count: { type: integer }
+              duration_seconds: { type: number }
+              unpriced_jobs: { type: integer }
+    TrendPoint:
+      type: object
+      properties:
+        bucket_start: { type: string, format: date-time }
+        costs: { $ref: "#/components/schemas/Moneys" }
+    JobCost:
+      type: object
+      properties:
+        job: { $ref: "#/components/schemas/Job" }
+        cost: { $ref: "#/components/schemas/Money" }
+    RunnerCost:
+      type: object
+      properties:
+        runner_id: { type: integer }
+        description: { type: string }
+        cost: { $ref: "#/components/schemas/Money" }
+        job_count: { type: integer }
+    Anomaly:
+      type: object
+      properties:
+        day: { type: string, format: date-time, description: Start of the UTC day }
+        currency: { $ref: "#/components/schemas/Currency" }
+        cost: { $ref: "#/components/schemas/Money" }
+        baseline_mean: { $ref: "#/components/schemas/Money" }
+        pct_above: { type: number, description: Percent above the baseline mean }
+
+    InsightType: { type: string, enum: [idle, zombie, underutilized, high_failure_rate, cost_spike, sync_failure] }
+    InsightSeverity: { type: string, enum: [info, warning, critical] }
+    Insight:
+      type: object
+      properties:
+        id: { type: integer }
+        runner_id: { type: integer }
+        type: { $ref: "#/components/schemas/InsightType" }
+        severity: { $ref: "#/components/schemas/InsightSeverity" }
+        description: { type: string, description: Human-readable summary, e.g. "No jobs for 72h" }
+        details:
+          type: object
+          description: |
+            Type-specific data. `value` is always present, as the number an alert threshold compares:
+            - idle and zombie: hours
+            - underutilized: jobs in the window
+            - high_failure_rate: failure % (with `failed` and `finished`)
+            - cost_spike: % increase (with `currency`, `previous` and `current`, as 2-decimal strings)
+          additionalProperties: true
+          properties:
+            value: { type: number }
+        detected_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        resolved_at: { type: [string, "null"], format: date-time }
+        resolved_by: { type: [integer, "null"], description: User id for a manual resolution }
+        resolution: { type: [string, "null"], enum: [auto, manual, null] }
+
+    AlertRuleType: { type: string, enum: [cost_spike, runner_health, runner_inactivity, high_failure_rate] }
+    AlertRule:
+      type: object
+      properties:
+        id: { type: integer }
+        user_id: { type: integer }
+        team_id: { type: [integer, "null"], description: null means all teams of the user }
+        type: { $ref: "#/components/schemas/AlertRuleType" }
+        threshold: { type: [string, "null"], description: Decimal as a string, or null }
+        channel: { type: string, const: email }
+        enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Overview:
+      type: object
+      required: [total_runners, active_runners, running_jobs, pending_jobs, failures_24h, recent_failures, cost_today]
+      properties:
+        total_runners: { type: integer }
+        active_runners: { type: integer, description: Online and not paused }
+        running_jobs: { type: integer }
+        pending_jobs: { type: integer }
+        failures_24h: { type: integer }
+        recent_failures: { type: array, maxItems: 10, items: { $ref: "#/components/schemas/Job" } }
+        cost_today: { $ref: "#/components/schemas/Moneys" }
+        open_insights:
+          type: object
+          properties:
+            info: { type: integer }
+            warning: { type: integer }
+            critical: { type: integer }
+    Utilization:
+      type: object
+      properties:
+        runner_id: { type: integer }
+        description: { type: string }
+        max_concurrent: { type: integer }
+        busy_seconds: { type: number }
+        capacity_seconds: { type: number }
+        utilization_pct: { type: number, minimum: 0, maximum: 100 }
+    Offender:
+      type: object
+      properties:
+        id: { type: integer }
+        label: { type: string }
+        cost: { $ref: "#/components/schemas/Money" }
+        failure_rate: { type: number, minimum: 0, maximum: 1, description: Present in by_failure_rate lists }
+        job_count: { type: integer, description: Jobs in the window (finished jobs for failure lists) }
+    TopOffenders:
+      type: object
+      properties:
+        by_cost:
+          type: object
+          properties:
+            runners: { type: object, additionalProperties: { type: array, items: { $ref: "#/components/schemas/Offender" } }, description: By currency code }
+            projects: { type: object, additionalProperties: { type: array, items: { $ref: "#/components/schemas/Offender" } }, description: By currency code }
+            jobs: { type: object, additionalProperties: { type: array, items: { $ref: "#/components/schemas/JobCost" } }, description: By currency code }
+        by_failure_rate:
+          type: object
+          properties:
+            runners: { type: array, items: { $ref: "#/components/schemas/Offender" } }
+            projects: { type: array, items: { $ref: "#/components/schemas/Offender" } }
+
+    ExportJobRow:
+      type: object
+      properties:
+        id: { type: integer }
+        gitlab_job_id: { type: integer }
+        runner_id: { type: integer }
+        runner_description: { type: string }
+        project: { type: string, description: Project path with namespace }
+        gitlab_pipeline_id: { type: [integer, "null"] }
+        name: { type: string }
+        stage: { type: string }
+        status: { type: string }
+        branch: { type: string }
+        created_at: { type: string, format: date-time }
+        started_at: { type: [string, "null"], format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+        duration_seconds: { type: number }
+        queued_duration_seconds: { type: number }
+        web_url: { type: string }
