@@ -110,13 +110,15 @@ func Detect(f RunnerFacts, th config.Insights, now time.Time) []Finding {
 		inc := f.CostCurrent.Sub(f.CostPrevious).Div(f.CostPrevious).Mul(decimal.NewFromInt(100))
 		if inc.GreaterThan(decimal.NewFromFloat(th.CostSpikePct)) {
 			v := round1(inc.InexactFloat64())
+			// Money is shown half-up to 2 decimals, as everywhere in the API.
+			prev, cur := f.CostPrevious.Round(2).StringFixed(2), f.CostCurrent.Round(2).StringFixed(2)
 			out = append(out, Finding{
 				Type: insight.TypeCostSpike, Severity: insight.SeverityWarning,
 				Description: fmt.Sprintf("Cost up %.1f%% (%s -> %s %s)", v,
-					f.CostPrevious.String(), f.CostCurrent.String(), f.Currency),
+					prev, cur, f.Currency),
 				Details: map[string]any{
 					"value": v, "currency": f.Currency,
-					"current": f.CostCurrent.String(), "previous": f.CostPrevious.String(),
+					"current": cur, "previous": prev,
 				},
 			})
 		}

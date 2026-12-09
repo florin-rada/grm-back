@@ -67,14 +67,15 @@ type FailureStat struct {
 // Finished is the number of finished (failed or successful) jobs.
 func (s FailureStat) Finished() int64 { return s.Failed + s.Success }
 
-// FailurePct is failed / finished as a percentage rounded to one decimal; the
-// reports engine's definition of finished and failure rate, in percent.
-func FailurePct(failed, success int64) float64 {
+// FailureRate is failed / finished as a fraction in 0..1 rounded to four
+// decimals: the same definition and scale as the reports engine's
+// failure_rate (reports.Stats), so the field means one thing in the API.
+func FailureRate(failed, success int64) float64 {
 	den := failed + success
 	if den <= 0 {
 		return 0
 	}
-	return math.Round(float64(failed)/float64(den)*1000) / 10
+	return math.Round(float64(failed)/float64(den)*1e4) / 1e4
 }
 
 // RankFailures keeps the entities with at least minJobs finished jobs and
@@ -85,7 +86,7 @@ func RankFailures(stats []FailureStat, minJobs, limit int) []Offender {
 		if s.Finished() < int64(minJobs) || s.Finished() == 0 {
 			continue
 		}
-		rate := FailurePct(s.Failed, s.Success)
+		rate := FailureRate(s.Failed, s.Success)
 		out = append(out, Offender{ID: s.ID, Label: s.Label, FailureRate: &rate, JobCount: s.Finished()})
 	}
 	sort.Slice(out, func(i, j int) bool {

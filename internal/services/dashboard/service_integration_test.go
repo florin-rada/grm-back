@@ -333,7 +333,7 @@ func TestTopOffenders_FailureRateMinJobs(t *testing.T) {
 	got := out.ByFailureRate.Runners[0]
 	require.Equal(t, many.ID, got.ID)
 	require.Equal(t, "many", got.Label)
-	require.InDelta(t, 50.0, *got.FailureRate, 1e-9)
+	require.InDelta(t, 0.5, *got.FailureRate, 1e-9)
 	require.EqualValues(t, 12, got.JobCount)
 	require.Empty(t, out.ByFailureRate.Projects, "jobs without a project are not listed")
 }

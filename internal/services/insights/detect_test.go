@@ -163,8 +163,16 @@ func TestDetect(t *testing.T) {
 			f.CostPrevious, f.CostCurrent = d("100"), d("160")
 		}), th, now)
 		if len(cost) != 1 || cost[0].Details["currency"] != "EUR" ||
-			cost[0].Details["current"] != "160" || cost[0].Details["previous"] != "100" {
+			cost[0].Details["current"] != "160.00" || cost[0].Details["previous"] != "100.00" {
 			t.Errorf("cost details = %+v", cost)
+		}
+		thirds := Detect(healthy(func(f *RunnerFacts) {
+			f.Priced, f.Currency = true, "USD"
+			f.CostPrevious, f.CostCurrent = d("0.75"), d("1.3333333333333333")
+		}), th, now)
+		if len(thirds) != 1 || thirds[0].Description != "Cost up 77.8% (0.75 -> 1.33 USD)" ||
+			thirds[0].Details["current"] != "1.33" || thirds[0].Details["previous"] != "0.75" {
+			t.Errorf("unrounded cost = %+v", thirds)
 		}
 	})
 

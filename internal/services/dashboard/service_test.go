@@ -39,12 +39,12 @@ func TestUtilizationPct_ZeroWindow(t *testing.T) {
 	require.Zero(t, p)
 }
 
-func TestFailurePct(t *testing.T) {
-	require.Equal(t, 0.0, FailurePct(0, 0))
-	require.Equal(t, 50.0, FailurePct(6, 6))
-	require.Equal(t, 33.3, FailurePct(1, 2))
-	require.Equal(t, 66.7, FailurePct(2, 1))
-	require.Equal(t, 100.0, FailurePct(3, 0))
+func TestFailureRate(t *testing.T) {
+	require.Equal(t, 0.0, FailureRate(0, 0))
+	require.Equal(t, 0.5, FailureRate(6, 6))
+	require.Equal(t, 0.3333, FailureRate(1, 2))
+	require.Equal(t, 0.6667, FailureRate(2, 1))
+	require.Equal(t, 1.0, FailureRate(3, 0))
 }
 
 func TestRankFailures(t *testing.T) {
@@ -62,7 +62,7 @@ func TestRankFailures(t *testing.T) {
 		ids = append(ids, o.ID)
 	}
 	require.Equal(t, []uint64{5, 3, 2, 4, 6}, ids)
-	require.Equal(t, 90.0, *got[0].FailureRate)
+	require.Equal(t, 0.9, *got[0].FailureRate)
 	require.EqualValues(t, 10, got[0].JobCount)
 	require.Len(t, RankFailures(stats, 10, 2), 2)
 	require.Equal(t, []Offender{}, RankFailures(nil, 10, 5))
