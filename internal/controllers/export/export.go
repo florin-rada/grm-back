@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -73,11 +74,34 @@ func (r *Controller) prepare(c *gin.Context) (report.Filter, []uint64, bool) {
 // error body is impossible. Log, then drop the connection so the client sees
 // a truncated download rather than a complete-looking one.
 func abort(c *gin.Context, err error) {
-	slog.Error("export aborted mid-stream", "error", err, "path", c.Request.URL.Path)
 	c.Abort()
-	if conn, _, herr := http.NewResponseController(c.Writer).Hijack(); herr == nil {
-		_ = conn.Close()
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		slog.Info("export stopped: request context ended", "path", c.Request.URL.Path)
+	} else {
+		slog.Error("export aborted mid-stream", "error", err, "path", c.Request.URL.Path)
 	}
+	if !dropConn(c.Writer) {
+		slog.Warn("export: connection cannot be dropped; client may see a truncated file as complete",
+			"path", c.Request.URL.Path)
+	}
+}
+
+// dropConn hijacks and closes the connection so a truncated body is never
+// terminated cleanly. gin 1.8.1's Hijack panics (unchecked type assertion) on
+// writers that cannot be hijacked, such as HTTP/2 or test recorders; that
+// panic is contained here and reported as false.
+func dropConn(w http.ResponseWriter) (dropped bool) {
+	defer func() {
+		if recover() != nil {
+			dropped = false
+		}
+	}()
+	conn, _, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 func (r *Controller) jobsCSV(c *gin.Context) {
@@ -162,7 +186,9 @@ func (r *Controller) jobsJSON(c *gin.Context) {
 			return err
 		}
 		if count > 0 {
-			b = append([]byte{','}, b...)
+			if _, err := c.Writer.WriteString(","); err != nil {
+				return err
+			}
 		}
 		if _, err := c.Writer.Write(b); err != nil {
 			return err

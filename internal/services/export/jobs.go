@@ -100,7 +100,9 @@ func (s *Service) StreamJobs(ctx context.Context, scope []uint64, f report.Filte
 			"(SELECT pl.gitlab_pipeline_id FROM pipelines pl WHERE pl.id = jobs.pipeline_id) AS gitlab_pipeline_id, "+
 			"jobs.name, jobs.stage, jobs.status, jobs.branch, jobs.created_at, jobs.started_at, jobs.finished_at, "+
 			"jobs.duration, jobs.queued_duration, jobs.web_url"),
-		scope, f).Order("jobs.created_at, jobs.id")
+		scope, f).Order("jobs.created_at, jobs.id").
+		// Rows inserted after CountJobs must not push the export past the cap.
+		Limit(int(s.MaxRows))
 	rows, err := tx.Rows()
 	if err != nil {
 		return fmt.Errorf("stream jobs: %w", err)
