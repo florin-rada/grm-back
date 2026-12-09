@@ -106,10 +106,26 @@ func TestCostModel_Validate_RatePrecision(t *testing.T) {
 	if err := ok.Validate(); err != nil {
 		t.Fatalf("6 decimals rejected: %v", err)
 	}
-	for _, r := range []string{"0.1234567", "1000000000000"} {
+	for _, r := range []string{"0.1234567", "1000000000000", "1e10000", "1e-10000"} {
 		m := CostModel{Type: TypeGlobal, Currency: "USD", Rate: decimal.RequireFromString(r)}
 		if m.Validate() == nil {
 			t.Errorf("rate %s accepted", r)
+		}
+	}
+}
+
+func TestCostModel_Validate_HugeExponentRejectedFast(t *testing.T) {
+	ok := CostModel{Type: TypeGlobal, Currency: "USD", Rate: decimal.RequireFromString("10.000000000")}
+	if err := ok.Validate(); err != nil {
+		t.Fatalf("trailing zeros rejected: %v", err)
+	}
+	// Parsing caps exponents at +/-10000; decimal.New reaches values a
+	// future parser or another code path could still produce.
+	for _, r := range []decimal.Decimal{decimal.New(1, 10000), decimal.New(1, -10000), decimal.New(1, 1000000000), decimal.New(1, -1000000000)} {
+		m := CostModel{Type: TypeGlobal, Currency: "USD", Rate: r}
+		err := m.Validate()
+		if err == nil || !strings.Contains(err.Error(), "rate is out of range") {
+			t.Errorf("rate 1e%d: got %v, want out of range", r.Exponent(), err)
 		}
 	}
 }

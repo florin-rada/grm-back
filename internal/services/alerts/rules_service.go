@@ -42,6 +42,10 @@ func validateThreshold(t *decimal.Decimal) error {
 	switch {
 	case t.IsNegative():
 		return apperr.Validation("threshold must be >= 0")
+	// Reject absurd exponents before any arithmetic: Truncate and Cmp on
+	// "1e1000000000" or "1e-1000000000" would allocate huge big.Ints.
+	case t.Exponent() < -30 || t.Exponent() > 30:
+		return apperr.Validation("threshold is out of range")
 	case !t.Equal(t.Truncate(6)):
 		return apperr.Validation("threshold must have at most 6 decimal places")
 	case t.GreaterThanOrEqual(decimal.New(1, 12)):

@@ -115,11 +115,17 @@ func (m CostModel) Validate() error {
 	}
 	// DECIMAL(18,6): at most 6 decimals and 12 integer digits, so what is
 	// stored is exactly what was accepted.
-	if !m.Rate.Equal(m.Rate.Truncate(6)) {
-		errs = append(errs, errors.New("rate must have at most 6 decimal places"))
-	}
-	if m.Rate.GreaterThanOrEqual(decimal.New(1, 12)) {
-		errs = append(errs, errors.New("rate must be less than 1000000000000"))
+	// Reject absurd exponents before any arithmetic: Truncate and Cmp on
+	// "1e1000000000" or "1e-1000000000" would allocate huge big.Ints.
+	if e := m.Rate.Exponent(); e < -30 || e > 30 {
+		errs = append(errs, errors.New("rate is out of range"))
+	} else {
+		if !m.Rate.Equal(m.Rate.Truncate(6)) {
+			errs = append(errs, errors.New("rate must have at most 6 decimal places"))
+		}
+		if m.Rate.GreaterThanOrEqual(decimal.New(1, 12)) {
+			errs = append(errs, errors.New("rate must be less than 1000000000000"))
+		}
 	}
 	if m.Rate.IsNegative() {
 		errs = append(errs, errors.New("rate must be >= 0"))
