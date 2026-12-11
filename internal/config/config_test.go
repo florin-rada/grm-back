@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -50,8 +51,11 @@ func TestLoadFrom_Defaults(t *testing.T) {
 	if cfg.HTTP.Addr != ":8080" {
 		t.Errorf("HTTP.Addr = %q, want %q", cfg.HTTP.Addr, ":8080")
 	}
-	if cfg.PublicDB.Port != 3306 {
-		t.Errorf("PublicDB.Port = %d, want 3306", cfg.PublicDB.Port)
+	if cfg.PublicDB.Port != 5432 {
+		t.Errorf("PublicDB.Port = %d, want 5432", cfg.PublicDB.Port)
+	}
+	if cfg.PublicDB.SSLMode != "prefer" || cfg.PrivateDB.SSLMode != "prefer" {
+		t.Errorf("SSLMode = %q/%q, want prefer", cfg.PublicDB.SSLMode, cfg.PrivateDB.SSLMode)
 	}
 	if cfg.Session.MaxAge != 24*time.Hour {
 		t.Errorf("Session.MaxAge = %v, want 24h", cfg.Session.MaxAge)
@@ -92,13 +96,42 @@ func TestLoadFrom_KeycloakOptionalWhenDisabled(t *testing.T) {
 }
 
 func TestDSN(t *testing.T) {
-	db := DB{Host: "h", Port: 3306, User: "u", Password: "p", Name: "n"}
-
-	if got, want := db.DSN(false), "u:p@tcp(h:3306)/n?charset=utf8mb4&parseTime=true&loc=UTC"; got != want {
-		t.Errorf("DSN(false) = %q, want %q", got, want)
+	db := DB{Host: "h", Port: 5432, User: "u", Password: "p", Name: "n", SSLMode: "disable"}
+	if got, want := db.DSN(), "postgres://u:p@h:5432/n?sslmode=disable&timezone=UTC"; got != want {
+		t.Errorf("DSN() = %q, want %q", got, want)
 	}
-	if got := db.DSN(true); !strings.HasSuffix(got, "&multiStatements=true") {
-		t.Errorf("DSN(true) = %q, want suffix %q", got, "&multiStatements=true")
+
+	// An empty SSLMode falls back to prefer.
+	db.SSLMode = ""
+	if got := db.DSN(); !strings.Contains(got, "sslmode=prefer") {
+		t.Errorf("DSN() = %q, want sslmode=prefer", got)
+	}
+}
+
+func TestDSN_EscapesSpecialCharacters(t *testing.T) {
+	db := DB{Host: "db.example", Port: 5433, User: "us@er", Password: "p@ss:w/rd?#%", Name: "n", SSLMode: "require"}
+	u, err := url.Parse(db.DSN())
+	if err != nil {
+		t.Fatalf("DSN() is not a valid URL: %v", err)
+	}
+	if got, _ := u.User.Password(); got != db.Password || u.User.Username() != db.User {
+		t.Errorf("credentials did not round-trip: user=%q pass=%q", u.User.Username(), got)
+	}
+	if u.Host != "db.example:5433" || u.Path != "/n" || u.Query().Get("sslmode") != "require" || u.Query().Get("timezone") != "UTC" {
+		t.Errorf("unexpected DSN: host=%q path=%q query=%q", u.Host, u.Path, u.RawQuery)
+	}
+}
+
+func TestLoadFrom_SSLModeFromEnv(t *testing.T) {
+	env := validEnv()
+	env["DB_SSLMODE"] = "disable"
+	env["TOKENS_DB_SSLMODE"] = "require"
+	cfg, err := LoadFrom(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PublicDB.SSLMode != "disable" || cfg.PrivateDB.SSLMode != "require" {
+		t.Errorf("SSLMode = %q/%q", cfg.PublicDB.SSLMode, cfg.PrivateDB.SSLMode)
 	}
 }
 
@@ -260,7 +293,7 @@ func TestLoadDBFrom_NeedsOnlyDatabaseVars(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.PublicDB.Host != "a" || cfg.PrivateDB.Name != "tn" || cfg.PublicDB.Port != 3306 {
+	if cfg.PublicDB.Host != "a" || cfg.PrivateDB.Name != "tn" || cfg.PublicDB.Port != 5432 {
 		t.Errorf("unexpected config: %+v", cfg)
 	}
 }

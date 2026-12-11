@@ -22,7 +22,7 @@ Configuration is read with `os.Getenv` in `database`, `models/keycloak`, `config
 
 ## Decision Outcome
 
-Chosen option: **2, `github.com/caarlos0/env/v11`**. Struct tags (`env:"DB_HOST,required"`, `envDefault:"3306"`) document each setting where it's declared, and the library reports every error together. Validation the tags can't express is done in `(*Config).Validate() error`.
+Chosen option: **2, `github.com/caarlos0/env/v11`**. Struct tags (`env:"DB_HOST,required"`, `envDefault:"5432"`) document each setting where it's declared, and the library reports every error together. Validation the tags can't express is done in `(*Config).Validate() error`.
 
 - `config.Load() (*Config, error)` reads from the process environment. `config.LoadFrom(env map[string]string) (*Config, error)` exists for tests.
 - Sub-structs: `HTTP`, `PublicDB`, `PrivateDB`, `Session`, `Keycloak`, `GitLab`, `Crypto`, `SMTP`, `Sync`, `Insights`, `Cost`. Field lists are in plan 02. Sub-structs that a later phase owns are added by that phase.

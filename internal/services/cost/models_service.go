@@ -8,6 +8,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/florin-rada/grm-back/internal/apperr"
+	"github.com/florin-rada/grm-back/internal/database"
 	"github.com/florin-rada/grm-back/internal/httpapi"
 	"github.com/florin-rada/grm-back/internal/models/costmodel"
 	teammodel "github.com/florin-rada/grm-back/internal/models/team"
@@ -77,7 +78,7 @@ func (s *ModelsService) Create(ctx context.Context, actorID uint64, in CreateInp
 		}
 	}
 	if err := s.repo.Create(ctx, &m); err != nil {
-		if isDuplicate(err) {
+		if database.IsUniqueViolation(err) {
 			return costmodel.CostModel{}, duplicateErr(m.Type, err)
 		}
 		return costmodel.CostModel{}, err

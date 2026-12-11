@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/florin-rada/grm-back/internal/apperr"
+	"github.com/florin-rada/grm-back/internal/database"
 	"github.com/florin-rada/grm-back/internal/models/team"
 	"github.com/florin-rada/grm-back/internal/models/user"
 	"github.com/florin-rada/grm-back/internal/services/users"
@@ -27,7 +28,7 @@ func TestCreateWithPersonalTeam(t *testing.T) {
 	require.Equal(t, "alice (personal)", tm.Name)
 
 	var teams []team.Team
-	require.NoError(t, db.Public.Where("owner_id = ? AND is_personal = 1", u.ID).Find(&teams).Error)
+	require.NoError(t, db.Public.Where("owner_id = ? AND is_personal", u.ID).Find(&teams).Error)
 	require.Len(t, teams, 1)
 	var members []team.Member
 	require.NoError(t, db.Public.Where("team_id = ?", teams[0].ID).Find(&members).Error)
@@ -49,5 +50,19 @@ func TestUniqueEmail(t *testing.T) {
 	require.NoError(t, err)
 	_, err = repo.CreateWithPersonalTeam(context.Background(), &user.User{Email: "a@x.com", Username: "b"})
 	require.Error(t, err)
-	require.True(t, users.IsDuplicateKey(err))
+	require.True(t, database.IsUniqueViolation(err))
+}
+
+// Emails are case-insensitive: the lower(email) unique index and lookups.
+func TestEmailIsCaseInsensitive(t *testing.T) {
+	db := testutil.NewDB(t)
+	repo := users.NewRepository(db.Public)
+	ctx := context.Background()
+	_, err := repo.CreateWithPersonalTeam(ctx, &user.User{Email: "Mixed@X.com", Username: "m"})
+	require.NoError(t, err)
+	_, err = repo.CreateWithPersonalTeam(ctx, &user.User{Email: "mixed@x.COM", Username: "m2"})
+	require.True(t, database.IsUniqueViolation(err))
+	got, err := repo.FindByEmail(ctx, "MIXED@x.com")
+	require.NoError(t, err)
+	require.Equal(t, "Mixed@X.com", got.Email)
 }

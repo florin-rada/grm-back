@@ -49,8 +49,8 @@ func (CostModel) TableName() string { return "cost_models" }
 
 // ComputeScopeKey returns CONCAT_WS(':', type, IFNULL(team_id,”),
 // IFNULL(runner_id,”), IFNULL(tag,”)), e.g. "per_tag:5::docker". The
-// application computes it because a stored generated column can't coexist with
-// the ON DELETE CASCADE foreign keys in MySQL 8.
+// application computes it so the unique key stays a plain, case-sensitive
+// column (see migration 000002).
 func (m CostModel) ComputeScopeKey() string {
 	var team, runner, tag string
 	if m.TeamID != nil {

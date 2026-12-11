@@ -7,7 +7,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/florin-rada/grm-back/internal/apperr"
@@ -136,7 +136,7 @@ func TestResolveLogin_CreatesUserAndPersonalTeam(t *testing.T) {
 
 func TestResolveLogin_DuplicateKeyRetry(t *testing.T) {
 	f := newFake()
-	f.createErrs = []error{&mysql.MySQLError{Number: 1062, Message: "dup"}}
+	f.createErrs = []error{&pgconn.PgError{Code: "23505", Message: "dup"}}
 	// The concurrent request inserts the row between our first lookup and the create.
 	svc := NewService(&racingStore{fakeStore: f, appear: &user.User{ID: 5, Email: "a@x.com"}})
 	got, err := svc.ResolveLogin(context.Background(), gitlabIdentity())
@@ -159,7 +159,7 @@ func (r *racingStore) CreateWithPersonalTeam(ctx context.Context, u *user.User) 
 
 func TestResolveLogin_DuplicateKeyRetryUnverifiedConflicts(t *testing.T) {
 	f := newFake()
-	f.createErrs = []error{&mysql.MySQLError{Number: 1062}}
+	f.createErrs = []error{&pgconn.PgError{Code: "23505"}}
 	svc := NewService(&racingStore{fakeStore: f, appear: &user.User{ID: 5, Email: "a@x.com"}})
 	id := gitlabIdentity()
 	id.EmailVerified = false
@@ -169,7 +169,7 @@ func TestResolveLogin_DuplicateKeyRetryUnverifiedConflicts(t *testing.T) {
 
 func TestResolveLogin_DuplicateKeyNotFoundReturnsOriginal(t *testing.T) {
 	f := newFake()
-	orig := &mysql.MySQLError{Number: 1062}
+	orig := &pgconn.PgError{Code: "23505"}
 	f.createErrs = []error{orig}
 	_, err := NewService(f).ResolveLogin(context.Background(), gitlabIdentity())
 	require.True(t, errors.Is(err, orig) || err == error(orig))

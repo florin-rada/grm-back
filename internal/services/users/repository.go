@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 
 	"github.com/florin-rada/grm-back/internal/apperr"
@@ -43,7 +42,8 @@ func (r *Repository) FindByGitlabID(ctx context.Context, id int64) (*user.User, 
 }
 
 func (r *Repository) FindByEmail(ctx context.Context, email string) (*user.User, error) {
-	return r.first(ctx, "email", "email = ?", email)
+	// users_email is unique on lower(email) (migration 000001), so match the same way.
+	return r.first(ctx, "email", "lower(email) = lower(?)", email)
 }
 
 // UpdateIdentity updates username, full_name, keycloak_sub and gitlab_user_id.
@@ -70,12 +70,6 @@ func (r *Repository) CreateWithPersonalTeam(ctx context.Context, u *user.User) (
 		return team.Team{}, err
 	}
 	return tm, nil
-}
-
-// IsDuplicateKey reports whether err is a MySQL duplicate-entry error (1062).
-func IsDuplicateKey(err error) bool {
-	var me *mysql.MySQLError
-	return errors.As(err, &me) && me.Number == 1062
 }
 
 // teamNameMax is the length of teams.name (VARCHAR(100), counted in characters).

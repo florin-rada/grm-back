@@ -10,11 +10,11 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/florin-rada/grm-back/internal/apperr"
+	"github.com/florin-rada/grm-back/internal/database"
 	"github.com/florin-rada/grm-back/internal/httpapi"
 	"github.com/florin-rada/grm-back/internal/models/offer"
 	"github.com/florin-rada/grm-back/internal/models/runner"
 	"github.com/florin-rada/grm-back/internal/models/team"
-	"github.com/florin-rada/grm-back/internal/services/users"
 )
 
 // OfferLookup returns the offer that applies to a user (offers.Repository).
@@ -61,12 +61,13 @@ func runnerAssignments(tx *gorm.DB, runnerID uint64) ([]team.RunnerAssignment, e
 // userInRunnerTeams reports whether the user is a member of any of the
 // runner's teams other than exceptTeam (0 for none). Locking read.
 func userInRunnerTeams(tx *gorm.DB, runnerID, userID, exceptTeam uint64) (bool, error) {
-	var n int64
+	// Pluck instead of Count: PostgreSQL rejects FOR SHARE with aggregates.
+	var teamIDs []uint64
 	err := tx.Table("team_runners tr").
 		Joins("JOIN team_members tm ON tm.team_id = tr.team_id").
 		Where("tr.runner_id = ? AND tm.user_id = ? AND tr.team_id <> ?", runnerID, userID, exceptTeam).
-		Clauses(clause.Locking{Strength: "SHARE"}).Count(&n).Error
-	return n > 0, err
+		Clauses(clause.Locking{Strength: "SHARE"}).Pluck("tr.team_id", &teamIDs).Error
+	return len(teamIDs) > 0, err
 }
 
 // AssignRunner assigns the runner to the team as actor (a team admin who is
@@ -74,11 +75,13 @@ func userInRunnerTeams(tx *gorm.DB, runnerID, userID, exceptTeam uint64) (bool, 
 // its own transaction, retried on deadlock. With a caller tx it runs inside
 // it and neither commits nor retries; the caller owns both.
 //
-// The checks use locking reads on team_runners/team_members; under REPEATABLE
-// READ their gap locks can deadlock with concurrent assignments of other
-// runners to other teams (MySQL error 1213). That is expected and harmless
-// when the transaction is retried, so a caller passing its own tx MUST run
-// that tx with database.WithTxRetry (and keep it free of outside side effects).
+// The checks use locking reads (FOR SHARE) on team_runners/team_members. A
+// PostgreSQL row lock taken as FOR SHARE and later upgraded (FOR UPDATE or a
+// DELETE of the same row by another transaction waiting on us) can deadlock
+// with a concurrent assignment or removal (SQLSTATE 40P01). That is expected
+// and harmless when the transaction is retried, so a caller passing its own tx
+// MUST run that tx with database.WithTxRetry (and keep it free of outside side
+// effects).
 func (s *Service) AssignRunner(ctx context.Context, tx *gorm.DB, actorID, teamID, runnerID uint64, shared bool) error {
 	return s.AssignRunnerWith(ctx, tx, actorID, teamID, runnerID, shared, AssignOptions{})
 }
@@ -124,16 +127,17 @@ func (s *Service) AssignRunnerWith(ctx context.Context, tx *gorm.DB, actorID, te
 		if err != nil {
 			return err
 		}
-		var n int64
+		// Pluck instead of Count: PostgreSQL rejects FOR SHARE with aggregates.
+		var assigned []uint64
 		if err := tx.Table("team_runners").Where("team_id = ?", teamID).
-			Clauses(clause.Locking{Strength: "SHARE"}).Count(&n).Error; err != nil {
+			Clauses(clause.Locking{Strength: "SHARE"}).Pluck("runner_id", &assigned).Error; err != nil {
 			return err
 		}
-		if n >= int64(o.MaxRunners) {
+		if len(assigned) >= o.MaxRunners {
 			return apperr.Wrap(apperr.ErrConflict, "team runner limit reached ("+strconv.Itoa(o.MaxRunners)+")", nil)
 		}
 		err = tx.Create(&team.RunnerAssignment{TeamID: teamID, RunnerID: runnerID, IsShared: shared, AssignedBy: actorID}).Error
-		if users.IsDuplicateKey(err) {
+		if database.IsUniqueViolation(err) {
 			return conflict("runner is already assigned to this team")
 		}
 		return err
@@ -255,7 +259,7 @@ func (r *Repository) ListRunners(ctx context.Context, teamID uint64, limit, offs
 		return out, total, nil
 	}
 	var tags []runner.Tag
-	if err := r.db.WithContext(ctx).Where("runner_id IN ?", ids).Order("tag").Find(&tags).Error; err != nil {
+	if err := r.db.WithContext(ctx).Where("runner_id IN ?", ids).Order("lower(tag), tag").Find(&tags).Error; err != nil {
 		return nil, 0, err
 	}
 	for _, tg := range tags {

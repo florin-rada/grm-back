@@ -6,10 +6,10 @@ import (
 	"errors"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 
 	"github.com/florin-rada/grm-back/internal/apperr"
+	"github.com/florin-rada/grm-back/internal/database"
 	"github.com/florin-rada/grm-back/internal/httpapi"
 	"github.com/florin-rada/grm-back/internal/models/insight"
 )
@@ -38,11 +38,6 @@ type ListFilter struct {
 	Types      []insight.Type
 	Severities []insight.Severity
 	Status     string
-}
-
-func isDuplicate(err error) bool {
-	var me *mysql.MySQLError
-	return errors.As(err, &me) && me.Number == 1062
 }
 
 // Open returns every open insight, system-wide.
@@ -91,7 +86,7 @@ func (r *Repository) OpenFor(ctx context.Context, runnerID uint64, typ insight.T
 // for the same (runner, type) returns apperr.ErrConflict.
 func (r *Repository) Insert(ctx context.Context, in insight.Insight) (uint64, error) {
 	if err := r.db.WithContext(ctx).Create(&in).Error; err != nil {
-		if isDuplicate(err) {
+		if database.IsUniqueViolation(err) {
 			return 0, apperr.Wrap(apperr.ErrConflict, "an open insight of this type already exists for the runner", err)
 		}
 		return 0, err

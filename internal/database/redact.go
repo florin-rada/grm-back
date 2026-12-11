@@ -1,23 +1,19 @@
 package database
 
 import (
-	"errors"
-	"fmt"
 	"strings"
-
-	"github.com/go-sql-driver/mysql"
 )
 
-// RedactError returns err's text safe for logs: a MySQL server error message
-// can quote row values (a duplicate email, a token), so it is replaced by
-// its error number. Wrapping context around it is kept.
+// RedactError returns err's text safe for logs: a PostgreSQL server error
+// message and detail can quote row values ("Key (email)=(x@y) already
+// exists"), so the error is replaced by its SQLSTATE code. Wrapping context
+// around it is kept.
 func RedactError(err error) string {
 	if err == nil {
 		return ""
 	}
-	var me *mysql.MySQLError
-	if errors.As(err, &me) {
-		return strings.ReplaceAll(err.Error(), me.Error(), fmt.Sprintf("mysql error %d", me.Number))
+	if pe := pgError(err); pe != nil {
+		return strings.ReplaceAll(err.Error(), pe.Error(), "postgres error "+pe.Code)
 	}
 	return err.Error()
 }

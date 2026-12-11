@@ -6,7 +6,7 @@
 
 ## Context and Problem Statement
 
-Packages sit at the repository root. `database` opens two MySQL connections in `init()`, `models/keycloak` builds a client in `init()`, and nine model packages run `AutoMigrate` in `init()`. So importing a model package connects to MySQL and changes the schema. Nothing can be unit-tested, and the start-up order is implicit. Responsibilities are also mixed: `models/user/user.go` holds structs, queries, Keycloak calls and Gin middleware.
+Packages sit at the repository root. `database` opens two database connections in `init()`, `models/keycloak` builds a client in `init()`, and nine model packages run `AutoMigrate` in `init()`. So importing a model package connects to the database and changes the schema. Nothing can be unit-tested, and the start-up order is implicit. Responsibilities are also mixed: `models/user/user.go` holds structs, queries, Keycloak calls and Gin middleware.
 
 ## Decision Drivers
 

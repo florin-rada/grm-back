@@ -1,3 +1,3 @@
 // Package testutil holds helpers for integration tests (build tag
-// "integration"): a MySQL test harness and, later, model fixtures.
+// "integration"): a PostgreSQL test harness and model fixtures.
 package testutil

@@ -162,6 +162,7 @@ func TestRemoveMember_ClearsSyncUser(t *testing.T) {
 	var got runner.Runner
 	require.NoError(t, db.First(&got, solo.ID).Error)
 	require.Nil(t, got.SyncUserID)
+	got = runner.Runner{} // First adds the primary key of a populated dest to the query
 	require.NoError(t, db.First(&got, shared.ID).Error)
 	require.NotNil(t, got.SyncUserID, "user still belongs to another team with the runner")
 }

@@ -112,7 +112,7 @@ func run(ctx context.Context, args cmdArgs) error {
 }
 
 func runOne(ctx context.Context, name string, cfg config.DB, m migrationsFS, args cmdArgs) error {
-	db, err := database.OpenSQL(cfg, true)
+	db, err := database.OpenSQL(cfg)
 	if err != nil {
 		return err
 	}
@@ -140,28 +140,24 @@ func runOne(ctx context.Context, name string, cfg config.DB, m migrationsFS, arg
 }
 
 func setAdmin(ctx context.Context, cfg config.DB, grant bool, email string) error {
-	db, err := database.OpenSQL(cfg, false)
+	db, err := database.OpenSQL(cfg)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	res, err := db.ExecContext(ctx, "UPDATE users SET is_admin = ? WHERE email = ?", grant, email)
+	// Emails are matched case-insensitively (unique index on lower(email)).
+	res, err := db.ExecContext(ctx, "UPDATE users SET is_admin = $1 WHERE lower(email) = lower($2)", grant, email)
 	if err != nil {
 		return err
 	}
+	// PostgreSQL reports matched rows, so 0 means there is no such user (an
+	// update that sets the same value still counts as 1).
 	n, err := res.RowsAffected()
 	if err != nil {
 		return err
 	}
 	if n == 0 {
-		// RowsAffected counts changed rows only; tell "no such user" from "already set".
-		var exists int
-		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE email = ?", email).Scan(&exists); err != nil {
-			return err
-		}
-		if exists == 0 {
-			return fmt.Errorf("no user with email %q", email)
-		}
+		return fmt.Errorf("no user with email %q", email)
 	}
 	fmt.Printf("admin %s: %s\n", map[bool]string{true: "granted", false: "revoked"}[grant], email)
 	return nil

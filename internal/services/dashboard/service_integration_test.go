@@ -57,7 +57,7 @@ func newWorld(t *testing.T) *world {
 		db: db.Public,
 		h: httpapi.NewRouter(httpapi.Deps{
 			Config: &config.Config{}, Sessions: store, Auth: mw.RequireAuth(),
-			Registrars: []httpapi.RouteRegistrar{dashctl.New(svc)},
+			Registrars: []httpapi.RouteRegistrar{auth.NewGitLabController(config.GitLab{}, nil, nil, nil, nil), dashctl.New(svc)},
 		}),
 	}
 }
@@ -139,7 +139,7 @@ func TestOverview_Counts(t *testing.T) {
 	for i := 1; i < len(out.RecentFailures); i++ {
 		require.False(t, out.RecentFailures[i].CreatedAt.After(out.RecentFailures[i-1].CreatedAt))
 	}
-	require.Equal(t, now.Add(-2*time.Hour).Truncate(time.Millisecond), out.RecentFailures[0].CreatedAt.UTC())
+	require.Equal(t, now.Add(-2*time.Hour).Round(time.Millisecond), out.RecentFailures[0].CreatedAt.UTC()) // the database rounds to milliseconds
 	require.Len(t, out.CostToday, 1)
 	require.Equal(t, "USD", out.CostToday[0].Currency)
 	require.Equal(t, "10.00", out.CostToday[0].Amount.StringFixed(2))
@@ -276,7 +276,7 @@ func TestTopOffenders_ByCostPerCurrency(t *testing.T) {
 	}
 	rate := func(r runner.Runner, cur string, n int64) {
 		testutil.CostModel(t, w.db, func(m *costmodel.CostModel) {
-			m.Type, m.RunnerID, m.Rate, m.Currency = costmodel.TypePerRunner, &r.ID, decimal.NewFromInt(n), cur
+			m.Type, m.TeamID, m.RunnerID, m.Rate, m.Currency = costmodel.TypePerRunner, &tm.ID, &r.ID, decimal.NewFromInt(n), cur
 		})
 	}
 	rate(usd1, "USD", 1)

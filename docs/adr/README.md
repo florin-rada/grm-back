@@ -28,3 +28,4 @@ This folder records the significant architectural decisions for `grm-back`. The 
 | [0012](0012-email-delivery-via-smtp.md) | Email delivery via SMTP | Proposed |
 | [0013](0013-testing-strategy.md) | Testing strategy | Proposed |
 | [0014](0014-job-synchronization-strategy.md) | Job synchronization strategy (cursor plus refresh of unfinished jobs) | Proposed |
+| [0015](0015-postgresql.md) | PostgreSQL instead of MySQL | Accepted |

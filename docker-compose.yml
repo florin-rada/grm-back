@@ -1,0 +1,161 @@
+# Local stack: PostgreSQL, Keycloak, a one-shot migration, the HTTP API and
+# the synchronizer. Copy .env.example to .env, fill in the required values, then:
+#
+#   docker compose up --build
+#
+# The API listens on http://localhost:${HTTP_PORT:-8080}/api/v1/health.
+# The Keycloak admin console is on http://localhost:${KEYCLOAK_PORT:-8081}.
+
+x-app-env: &app-env
+  DB_HOST: db
+  DB_PORT: "5432"
+  DB_NAME: ${DB_NAME:-grm}
+  DB_USER: ${DB_USER:-grm_user}
+  DB_PASS: ${DB_PASS:?set DB_PASS in .env}
+  DB_SSLMODE: disable
+  TOKENS_DB_HOST: db
+  TOKENS_DB_PORT: "5432"
+  TOKENS_DB_NAME: ${TOKENS_DB_NAME:-grm_tokens}
+  TOKENS_DB_USER: ${TOKENS_DB_USER:-tokens_user}
+  TOKENS_DB_PASS: ${TOKENS_DB_PASS:?set TOKENS_DB_PASS in .env}
+  TOKENS_DB_SSLMODE: disable
+  CRYPTO_KEY: ${CRYPTO_KEY:?set CRYPTO_KEY in .env (base64 of 32 bytes)}
+  SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env (32+ bytes)}
+  SESSION_SECURE: ${SESSION_SECURE:-true}
+  GITLAB_API_URL: ${GITLAB_API_URL:-https://gitlab.com/api/v4}
+  GITLAB_API_KEY: ${GITLAB_API_KEY:?set GITLAB_API_KEY in .env}
+  GITLAB_SECRET_KEY: ${GITLAB_SECRET_KEY:?set GITLAB_SECRET_KEY in .env}
+  GITLAB_REDIRECT_URL: ${GITLAB_REDIRECT_URL:-http://localhost:8080/api/v1/auth/gitlab/callback}
+  GITLAB_ALLOWED_INSTANCES: ${GITLAB_ALLOWED_INSTANCES:-}
+  KEYCLOAK_ENABLED: ${KEYCLOAK_ENABLED:-false}
+  KEYCLOAK_HOST: ${KEYCLOAK_HOST:-http://keycloak:8080}
+  KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-grm-client}
+  KEYCLOAK_REALM: ${KEYCLOAK_REALM:-grm}
+  KEYCLOAK_SECRET: ${KEYCLOAK_SECRET:-}
+  KEYCLOAK_ADMIN_CLI_SECRET: ${KEYCLOAK_ADMIN_CLI_SECRET:-}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USERNAME: ${SMTP_USERNAME:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM: ${SMTP_FROM:-}
+  APP_BASE_URL: ${APP_BASE_URL:-http://localhost:5173}
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      # Read by deploy/postgres/init-databases.sh on first start.
+      APP_DB_NAME: ${DB_NAME:-grm}
+      APP_DB_USER: ${DB_USER:-grm_user}
+      APP_DB_PASS: ${DB_PASS:?set DB_PASS in .env}
+      TOKENS_DB_NAME: ${TOKENS_DB_NAME:-grm_tokens}
+      TOKENS_DB_USER: ${TOKENS_DB_USER:-tokens_user}
+      TOKENS_DB_PASS: ${TOKENS_DB_PASS:?set TOKENS_DB_PASS in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./deploy/postgres/init-databases.sh:/docker-entrypoint-initdb.d/10-init-databases.sh:ro
+    ports:
+      # Bound to localhost only; remove to keep the database private to the stack.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    restart: unless-stopped
+    # Development mode: plain HTTP and an embedded H2 store kept in the
+    # keycloak-data volume. Not for production.
+    # --import-realm imports deploy/keycloak/import/*.json; a realm that
+    # already exists is skipped, so edits apply only to an empty volume.
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
+      KC_HEALTH_ENABLED: "true"
+      # Placeholders of the realm import file.
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-grm}
+      KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-grm-client}
+      KEYCLOAK_SECRET: ${KEYCLOAK_SECRET:?set KEYCLOAK_SECRET in .env}
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+      - ./deploy/keycloak/import:/opt/keycloak/data/import:ro
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:-8081}:8080"
+    healthcheck:
+      # The image has no curl; probe the management port with bash.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"status\": *\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  # One-shot: makes the master realm's admin-cli client usable by the
+  # backend for registration (see deploy/keycloak/configure-admin-cli.sh).
+  keycloak-init:
+    image: quay.io/keycloak/keycloak:26.4
+    entrypoint: ["/bin/bash", "/opt/keycloak-init/configure-admin-cli.sh"]
+    environment:
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-grm}
+      KEYCLOAK_ADMIN_USER: ${KEYCLOAK_ADMIN_USER:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
+      KEYCLOAK_ADMIN_CLI_SECRET: ${KEYCLOAK_ADMIN_CLI_SECRET:?set KEYCLOAK_ADMIN_CLI_SECRET in .env}
+    volumes:
+      - ./deploy/keycloak/configure-admin-cli.sh:/opt/keycloak-init/configure-admin-cli.sh:ro
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    restart: "no"
+
+  migrate:
+    build:
+      context: .
+      target: migrate
+    image: grm-back/migrate:local
+    environment: *app-env
+    command: ["-db", "all", "up"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    build:
+      context: .
+      target: server
+    image: grm-back/server:local
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      HTTP_ADDR: ":8080"
+      HTTP_CORS_ORIGINS: ${HTTP_CORS_ORIGINS:-http://localhost:5173}
+    ports:
+      - "${HTTP_PORT:-8080}:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      keycloak-init:
+        condition: service_completed_successfully
+
+  synchronizer:
+    build:
+      context: .
+      target: synchronizer
+    image: grm-back/synchronizer:local
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      SYNC_INTERVAL: ${SYNC_INTERVAL:-60s}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:
+  keycloak-data:

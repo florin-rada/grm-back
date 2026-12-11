@@ -304,7 +304,8 @@ func TestSetSyncUser_TargetWithoutCredentials422(t *testing.T) {
 	outsider, _ := e.userWithPAT(t)
 	testutil.Member(t, e.db, tm, member, team.RoleMember)
 	testutil.Member(t, e.db, tm, withCreds, team.RoleMember)
-	r := testutil.Runner(t, e.db, admin)
+	// The runner must be on the instance the users' credentials are for.
+	r := testutil.Runner(t, e.db, admin, func(r *runner.Runner) { r.InstanceURL = e.fake.URL() })
 	testutil.Assign(t, e.db, tm, r, false)
 	path := "/api/v1/runners/" + itoa(r.ID) + "/sync_user"
 

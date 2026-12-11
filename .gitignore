@@ -9,3 +9,5 @@ bin
 *.prof
 *.sum
 pkg/**/mod/
+# Local secrets
+.env

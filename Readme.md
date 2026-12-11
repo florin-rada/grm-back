@@ -13,7 +13,7 @@ The backends role is to handle the interactions between the user and the gitlab 
 
 [Go-Gitlab from Xanzy](gitlab.com/gitlab-org/api/client-go/v2) - used for interacting with the gitlab rest api
 
-[Gorm ORM](gorm.io/gorm) - used for interacting with the mysql database
+[Gorm ORM](gorm.io/gorm) - used for interacting with the PostgreSQL database (pgx driver, see `docs/adr/0015-postgresql.md`)
 
 ## Build, migrate and run
 

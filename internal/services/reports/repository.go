@@ -56,17 +56,20 @@ type AggRow struct {
 	DurationJobCount int64 // COUNT(duration > 0)
 }
 
+// bucketExpr returns the start of the bucket containing created_at, as a
+// timestamp without time zone holding the UTC wall-clock time. date_trunc('week')
+// starts weeks on Monday, like report.Bucket.Truncate.
 func bucketExpr(b report.Bucket) string {
+	unit := "day"
 	switch b {
 	case report.BucketHour:
-		return "DATE_FORMAT(created_at, '%Y-%m-%d %H:00:00')"
+		unit = "hour"
 	case report.BucketWeek:
-		return "DATE_SUB(DATE(created_at), INTERVAL WEEKDAY(created_at) DAY)"
+		unit = "week"
 	case report.BucketMonth:
-		return "DATE_FORMAT(created_at, '%Y-%m-01')"
-	default:
-		return "DATE(created_at)"
+		unit = "month"
 	}
+	return "date_trunc('" + unit + "', created_at AT TIME ZONE 'UTC')"
 }
 
 type aggScan struct {
@@ -121,14 +124,17 @@ func (r *Repository) TopJobsWeighted(ctx context.Context, rates map[uint64]decim
 	}
 	slices.Sort(ids)
 	var sb strings.Builder
+	// The explicit casts matter: PostgreSQL types a bare parameter in a CASE
+	// from the other branches (the integer 0 of ELSE), and a decimal string
+	// cannot be bound as an integer.
 	sb.WriteString("duration * CASE runner_id")
 	vars := make([]any, 0, 2*len(ids))
 	for _, id := range ids {
-		sb.WriteString(" WHEN ? THEN ?")
+		sb.WriteString(" WHEN ?::bigint THEN ?::numeric")
 		vars = append(vars, id, rates[id].String())
 	}
-	// Through Clauses, as one expression: GORM 1.23's Order() ignores a
-	// clause.OrderBy value, and a second Order() would replace an Expression
+	// Through Clauses, as one expression: Order() ignores a clause.OrderBy
+	// value in older GORM, and a second Order() would replace an Expression
 	// OrderBy. Either way the CASE would be silently dropped.
 	sb.WriteString(" ELSE 0 END DESC, id DESC")
 	tx := filterJobs(r.db.WithContext(ctx).Model(&job.Job{}), ids, f.From, f.To,
@@ -170,12 +176,12 @@ func (r *Repository) Aggregate(ctx context.Context, q AggQuery) ([]AggRow, error
 		groups = append(groups, "project_id")
 	}
 	if byBucket {
-		cols = append(cols, "CAST("+bucketExpr(q.Bucket)+" AS DATETIME) AS bucket_start")
+		cols = append(cols, bucketExpr(q.Bucket)+" AS bucket_start")
 		groups = append(groups, "bucket_start")
 	}
 	cols = append(cols, "status", "COUNT(*) AS job_count",
 		"COALESCE(SUM(duration), 0) AS duration_seconds",
-		"COALESCE(SUM(duration > 0), 0) AS duration_job_count")
+		"COUNT(*) FILTER (WHERE duration > 0) AS duration_job_count")
 	groups = append(groups, "status")
 
 	tx := filterJobs(r.db.WithContext(ctx).Table("jobs").Select(strings.Join(cols, ", ")),
@@ -224,7 +230,7 @@ func (r *Repository) LoadRunnerMeta(ctx context.Context, ids []uint64) (map[uint
 		out[rn.ID] = RunnerMeta{Runner: rn, TeamIDs: []uint64{}, Tags: []string{}}
 	}
 	var tags []runner.Tag
-	if err := db.Where("runner_id IN ?", ids).Order("tag ASC").Find(&tags).Error; err != nil {
+	if err := db.Where("runner_id IN ?", ids).Order("lower(tag) ASC, tag ASC").Find(&tags).Error; err != nil {
 		return nil, fmt.Errorf("load runner tags: %w", err)
 	}
 	for _, t := range tags {

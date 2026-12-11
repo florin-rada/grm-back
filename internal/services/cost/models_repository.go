@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 
 	"github.com/florin-rada/grm-back/internal/apperr"
@@ -20,13 +19,8 @@ type ModelsRepository struct{ db *gorm.DB }
 // NewModelsRepository returns a ModelsRepository on the public database.
 func NewModelsRepository(db *gorm.DB) *ModelsRepository { return &ModelsRepository{db: db} }
 
-func isDuplicate(err error) bool {
-	var me *mysql.MySQLError
-	return errors.As(err, &me) && me.Number == 1062
-}
-
 // Create inserts m; BeforeSave sets scope_key. A duplicate scope returns the
-// raw MySQL error (see isDuplicate).
+// raw database error (see database.IsUniqueViolation).
 func (r *ModelsRepository) Create(ctx context.Context, m *costmodel.CostModel) error {
 	return r.db.WithContext(ctx).Create(m).Error
 }

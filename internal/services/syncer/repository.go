@@ -4,6 +4,7 @@ package syncer
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"time"
 
@@ -128,7 +129,10 @@ func saveBatch(tx *gorm.DB, b Batch) error {
 	for i := range projects {
 		projects[i].ID, projects[i].InstanceURL = 0, inst
 	}
+	// PostgreSQL needs an explicit conflict target for DO UPDATE; each target is the
+	// table's natural unique key, see migration 000001.
 	if err := insertChunks(tx, projects, clause.OnConflict{
+		Columns:   cols("instance_url", "gitlab_project_id"),
 		DoUpdates: clause.AssignmentColumns([]string{"name", "path_with_namespace", "web_url"}),
 	}); err != nil {
 		return err
@@ -147,11 +151,12 @@ func saveBatch(tx *gorm.DB, b Batch) error {
 		pipeRows[i] = row
 	}
 	if err := insertChunks(tx, pipeRows, clause.OnConflict{
+		Columns: cols("instance_url", "gitlab_pipeline_id"),
 		// A pipeline embedded in a job has no iid, web_url or timestamps;
 		// those must not wipe the full details stored earlier.
 		DoUpdates: append(clause.AssignmentColumns([]string{"ref", "status"}),
-			append(keepIfNull("project_id", "created_at", "updated_at"),
-				keepIfEmpty("iid", "0"), keepIfEmpty("web_url", "''"))...),
+			append(keepIfNull("pipelines", "project_id", "created_at", "updated_at"),
+				keepIfEmpty("pipelines", "iid", "0"), keepIfEmpty("pipelines", "web_url", "''"))...),
 	}); err != nil {
 		return err
 	}
@@ -170,9 +175,10 @@ func saveBatch(tx *gorm.DB, b Batch) error {
 		jobRows[i] = row
 	}
 	if err := insertChunks(tx, jobRows, clause.OnConflict{
+		Columns: cols("runner_id", "gitlab_job_id"),
 		DoUpdates: append(clause.AssignmentColumns([]string{"name", "stage", "status", "branch", "web_url",
 			"created_at", "started_at", "finished_at", "duration", "queued_duration"}),
-			keepIfNull("project_id", "pipeline_id")...),
+			keepIfNull("jobs", "project_id", "pipeline_id")...),
 	}); err != nil {
 		return err
 	}
@@ -197,14 +203,25 @@ func saveBatch(tx *gorm.DB, b Batch) error {
 	return replaceTags(tx, rn.ID, rn.Tags)
 }
 
-// keepIfNull assigns col from the inserted row, keeping the stored value when
-// the inserted one is NULL.
-func keepIfNull(cols ...string) []clause.Assignment {
-	out := make([]clause.Assignment, len(cols))
-	for i, c := range cols {
+// cols builds a conflict target.
+func cols(names ...string) []clause.Column {
+	out := make([]clause.Column, len(names))
+	for i, n := range names {
+		out[i] = clause.Column{Name: n}
+	}
+	return out
+}
+
+// keepIfNull assigns col from the inserted row (EXCLUDED), keeping the stored
+// value when the inserted one is NULL. The stored column is qualified with the
+// table name: inside ON CONFLICT DO UPDATE a bare name is ambiguous between
+// the target row and EXCLUDED.
+func keepIfNull(table string, columns ...string) []clause.Assignment {
+	out := make([]clause.Assignment, len(columns))
+	for i, c := range columns {
 		out[i] = clause.Assignment{
 			Column: clause.Column{Name: c},
-			Value:  gorm.Expr("COALESCE(VALUES(`" + c + "`), `" + c + "`)"),
+			Value:  gorm.Expr(fmt.Sprintf(`COALESCE(EXCLUDED."%[2]s", "%[1]s"."%[2]s")`, table, c)),
 		}
 	}
 	return out
@@ -212,10 +229,10 @@ func keepIfNull(cols ...string) []clause.Assignment {
 
 // keepIfEmpty assigns col from the inserted row, keeping the stored value when
 // the inserted one equals empty (an SQL literal such as 0 or the empty string).
-func keepIfEmpty(col, empty string) clause.Assignment {
+func keepIfEmpty(table, col, empty string) clause.Assignment {
 	return clause.Assignment{
 		Column: clause.Column{Name: col},
-		Value:  gorm.Expr("COALESCE(NULLIF(VALUES(`" + col + "`), " + empty + "), `" + col + "`)"),
+		Value:  gorm.Expr(fmt.Sprintf(`COALESCE(NULLIF(EXCLUDED."%[2]s", %[3]s), "%[1]s"."%[2]s")`, table, col, empty)),
 	}
 }
 

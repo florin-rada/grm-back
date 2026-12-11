@@ -50,7 +50,7 @@ func loadTags(db *gorm.DB, ids []uint64) (map[uint64][]string, error) {
 		return out, nil
 	}
 	var tags []runner.Tag
-	if err := db.Where("runner_id IN ?", ids).Order("tag").Find(&tags).Error; err != nil {
+	if err := db.Where("runner_id IN ?", ids).Order("lower(tag), tag").Find(&tags).Error; err != nil {
 		return nil, err
 	}
 	for _, t := range tags {
@@ -161,10 +161,12 @@ func (r *Repository) List(ctx context.Context, ids []uint64, f ListFilter, p htt
 // rn.Tags and returns the stored row, locked by tx.
 //
 // Lock order (phase 04): team rows before runner rows. This upsert takes the
-// runner row lock first, so for an existing runner it inverts that order
-// against a concurrent AssignRunner and can deadlock (MySQL 1213). For a new
-// row the inversion is harmless (it is invisible until commit). The caller
-// runs the tx with database.WithTxRetry, which re-runs it after a deadlock.
+// runner row lock first (ON CONFLICT DO UPDATE locks the existing row), so for
+// an existing runner it inverts that order against a concurrent AssignRunner
+// and can deadlock (PostgreSQL SQLSTATE 40P01, detected and aborted by the
+// server). For a new row the inversion is harmless (it is invisible until
+// commit). The caller runs the tx with database.WithTxRetry, which re-runs it
+// after a deadlock.
 func (r *Repository) UpsertFromGitlab(ctx context.Context, tx *gorm.DB, rn runner.Runner) (runner.Runner, error) {
 	tags := dedupe(rn.Tags)
 	tx = tx.WithContext(ctx)

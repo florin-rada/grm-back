@@ -76,7 +76,7 @@ func newWorld(t *testing.T) *world {
 	w := &world{db: db.Public}
 	w.h = httpapi.NewRouter(httpapi.Deps{
 		Config: &config.Config{}, Sessions: store, Auth: mw.RequireAuth(),
-		Registrars: []httpapi.RouteRegistrar{reportsctl.New(svc)},
+		Registrars: []httpapi.RouteRegistrar{auth.NewGitLabController(config.GitLab{}, nil, nil, nil, nil), reportsctl.New(svc)},
 	})
 
 	w.u, w.other = testutil.User(t, w.db), testutil.User(t, w.db)

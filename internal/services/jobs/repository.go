@@ -35,8 +35,10 @@ func (r *Repository) Search(ctx context.Context, runnerIDs []uint64, a job.Searc
 	tx := r.db.WithContext(ctx).Model(&job.Job{}).Where("runner_id IN ?", runnerIDs)
 	like := func(col, v string) {
 		if v != "" {
-			// '\\' is a single backslash in MySQL string syntax.
-			tx = tx.Where(col+` LIKE ? ESCAPE '\\'`, likeContains(v))
+			// ILIKE: the search is case-insensitive, and LIKE is case-sensitive.
+			// '\' is one backslash in a
+			// standard PostgreSQL string literal (standard_conforming_strings).
+			tx = tx.Where(col+` ILIKE ? ESCAPE '\'`, likeContains(v))
 		}
 	}
 	like("name", a.Name)

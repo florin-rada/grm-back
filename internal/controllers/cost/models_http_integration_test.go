@@ -280,13 +280,8 @@ func TestAnomalies_EmptyScopeIsEmptyArray(t *testing.T) {
 	u := testutil.User(t, e.db)
 	w := e.do(t, u, http.MethodGet, "/api/v1/reports/cost/anomalies", "")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	var out struct {
-		Data json.RawMessage `json:"data"`
-	}
+	var out []any
 	decode(t, w, &out)
-	if len(out.Data) == 0 { // the envelope may be the bare array
-		require.JSONEq(t, "[]", w.Body.String())
-		return
-	}
-	require.JSONEq(t, "[]", string(out.Data))
+	require.NotNil(t, out, "data must be [], not null")
+	require.Empty(t, out)
 }

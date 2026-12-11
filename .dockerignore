@@ -1,0 +1,12 @@
+# Only go.mod, go.sum, cmd/, internal/ and migrations/ are needed to build.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!migrations/
+# Never send local binaries or secrets, even from inside the kept folders.
+**/*.exe
+**/__debug_bin*
+**/.env
+**/.env.*

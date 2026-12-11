@@ -47,7 +47,7 @@ func newEnv(t *testing.T) *env {
 	h := httpapi.NewRouter(httpapi.Deps{
 		Config: &config.Config{}, Sessions: store, Auth: mw.RequireAuth(),
 		Registrars: []httpapi.RouteRegistrar{
-			alerts.New(svc.NewRulesService(svc.NewRulesRepository(db.Public), acc)),
+			auth.NewGitLabController(config.GitLab{}, nil, nil, nil, nil), alerts.New(svc.NewRulesService(svc.NewRulesRepository(db.Public), acc)),
 		},
 	})
 	return &env{h: h, db: db.Public}

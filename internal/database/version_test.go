@@ -4,14 +4,14 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestIsNoSuchTable(t *testing.T) {
-	if !isNoSuchTable(fmt.Errorf("wrap: %w", &mysql.MySQLError{Number: 1146})) {
-		t.Error("1146 should be recognised")
+	if !isNoSuchTable(fmt.Errorf("wrap: %w", &pgconn.PgError{Code: "42P01"})) {
+		t.Error("42P01 should be recognised")
 	}
-	if isNoSuchTable(&mysql.MySQLError{Number: 1045}) || isNoSuchTable(nil) {
+	if isNoSuchTable(&pgconn.PgError{Code: "28P01"}) || isNoSuchTable(nil) {
 		t.Error("other errors must not match")
 	}
 }

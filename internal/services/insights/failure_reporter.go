@@ -7,9 +7,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
-
 	"github.com/florin-rada/grm-back/internal/apperr"
+	"github.com/florin-rada/grm-back/internal/database"
 	"github.com/florin-rada/grm-back/internal/models/insight"
 )
 
@@ -27,11 +26,6 @@ func NewDBFailureReporter(repo *Repository, now func() time.Time, log *slog.Logg
 		log = slog.Default()
 	}
 	return &DBFailureReporter{repo: repo, now: now, log: log}
-}
-
-func isFKViolation(err error) bool {
-	var me *mysql.MySQLError
-	return errors.As(err, &me) && me.Number == 1452
 }
 
 // RunnerSyncFailed opens a critical sync_failure insight, or touches the open one.
@@ -56,7 +50,7 @@ func (d *DBFailureReporter) RunnerSyncFailed(ctx context.Context, runnerID uint6
 			return nil
 		case errors.Is(err, apperr.ErrConflict):
 			continue // raced: touch the row that now exists
-		case isFKViolation(err):
+		case database.IsForeignKeyViolation(err):
 			d.log.Warn("runner gone, sync failure not recorded", "runner_id", runnerID)
 			return nil
 		default:

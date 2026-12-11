@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/florin-rada/grm-back/internal/apperr"
+	"github.com/florin-rada/grm-back/internal/database"
 	"github.com/florin-rada/grm-back/internal/models/team"
 	"github.com/florin-rada/grm-back/internal/models/user"
 )
@@ -81,7 +82,7 @@ func (s *Service) ResolveLogin(ctx context.Context, id ExternalIdentity) (*user.
 	if createErr == nil {
 		return nu, nil
 	}
-	if !IsDuplicateKey(createErr) {
+	if !database.IsUniqueViolation(createErr) {
 		return nil, createErr
 	}
 

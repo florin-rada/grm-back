@@ -11,3 +11,5 @@ DROP TABLE IF EXISTS runners;
 DROP TABLE IF EXISTS team_members;
 DROP TABLE IF EXISTS teams;
 DROP TABLE IF EXISTS users;
+DROP FUNCTION IF EXISTS touch_synced_at();
+DROP FUNCTION IF EXISTS touch_updated_at();

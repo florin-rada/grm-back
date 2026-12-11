@@ -66,7 +66,7 @@ func newWorld(t *testing.T) *world {
 		svc: svc,
 		h: httpapi.NewRouter(httpapi.Deps{
 			Config: &config.Config{}, Sessions: store, Auth: mw.RequireAuth(),
-			Registrars: []httpapi.RouteRegistrar{exportctl.New(svc, calc)},
+			Registrars: []httpapi.RouteRegistrar{auth.NewGitLabController(config.GitLab{}, nil, nil, nil, nil), exportctl.New(svc, calc)},
 		}),
 	}
 }
@@ -264,10 +264,10 @@ func TestExportCostCSV_OneRowPerCurrencyPerGroup(t *testing.T) {
 	c := w.teamRunner(t, u, tm, "c") // no model: unpriced
 	// Rates are per minute: 600 s at 1/min = 10.00 USD; 90 s at 2/min = 3.00 EUR.
 	testutil.CostModel(t, w.db.Public, func(m *costmodel.CostModel) {
-		m.Type, m.RunnerID, m.Rate, m.Currency = costmodel.TypePerRunner, &a.ID, decimal.NewFromInt(1), "USD"
+		m.Type, m.TeamID, m.RunnerID, m.Rate, m.Currency = costmodel.TypePerRunner, &tm.ID, &a.ID, decimal.NewFromInt(1), "USD"
 	})
 	testutil.CostModel(t, w.db.Public, func(m *costmodel.CostModel) {
-		m.Type, m.RunnerID, m.Rate, m.Currency = costmodel.TypePerRunner, &b.ID, decimal.NewFromInt(2), "EUR"
+		m.Type, m.TeamID, m.RunnerID, m.Rate, m.Currency = costmodel.TypePerRunner, &tm.ID, &b.ID, decimal.NewFromInt(2), "EUR"
 	})
 	w.job(t, a, day0.Add(time.Hour), func(j *job.Job) { j.Duration = 600 })
 	w.job(t, b, day0.Add(2*time.Hour), func(j *job.Job) { j.Duration = 90 })

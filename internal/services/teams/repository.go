@@ -12,7 +12,6 @@ import (
 	"github.com/florin-rada/grm-back/internal/database"
 	"github.com/florin-rada/grm-back/internal/models/team"
 	"github.com/florin-rada/grm-back/internal/models/user"
-	"github.com/florin-rada/grm-back/internal/services/users"
 )
 
 // TeamSummary is a team with the caller's role and counts.
@@ -40,7 +39,7 @@ func (r *Repository) Create(ctx context.Context, actorID uint64, name, descripti
 		}
 		return tx.Create(&team.Member{TeamID: t.ID, UserID: actorID, Role: team.RoleOwner}).Error
 	})
-	if users.IsDuplicateKey(err) {
+	if database.IsUniqueViolation(err) {
 		return team.Team{}, conflict("a team with this name already exists")
 	}
 	if err != nil {
@@ -148,7 +147,7 @@ func (r *Repository) Update(ctx context.Context, actorID, teamID uint64, name, d
 		}
 		return tx.First(&out, teamID).Error
 	})
-	if users.IsDuplicateKey(err) {
+	if database.IsUniqueViolation(err) {
 		return team.Team{}, conflict("a team with this name already exists")
 	}
 	return out, err
@@ -190,7 +189,7 @@ func (r *Repository) Delete(ctx context.Context, actorID, teamID uint64) error {
 		// transaction's snapshot.
 		var stillAssigned []uint64
 		if err := tx.Table("team_runners").Where("runner_id IN ?", runnerIDs).
-			Clauses(clause.Locking{Strength: "SHARE"}).Distinct().Pluck("runner_id", &stillAssigned).Error; err != nil {
+			Clauses(clause.Locking{Strength: "SHARE"}).Pluck("runner_id", &stillAssigned).Error; err != nil { // no DISTINCT: not allowed with FOR SHARE; keep is a set
 			return err
 		}
 		keep := make(map[uint64]bool, len(stillAssigned))
@@ -259,23 +258,25 @@ func (r *Repository) AddMember(ctx context.Context, actorID, teamID uint64, emai
 			return conflict("a personal team cannot have other members")
 		}
 		var u user.User
-		err = tx.Where("email = ?", email).Take(&u).Error
+		// Emails are unique on lower(email) (migration 000001).
+		err = tx.Where("lower(email) = lower(?)", email).Take(&u).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return notFound("user not found")
 		}
 		if err != nil {
 			return err
 		}
-		var n int64
+		// Pluck instead of Count: PostgreSQL rejects FOR UPDATE with aggregates.
+		var existing []uint64
 		if err := tx.Model(&team.Member{}).Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("team_id = ? AND user_id = ?", teamID, u.ID).Count(&n).Error; err != nil {
+			Where("team_id = ? AND user_id = ?", teamID, u.ID).Pluck("user_id", &existing).Error; err != nil {
 			return err
 		}
-		if n > 0 {
+		if len(existing) > 0 {
 			return conflict("user is already a member")
 		}
 		if err := tx.Create(&team.Member{TeamID: teamID, UserID: u.ID, Role: role}).Error; err != nil {
-			if users.IsDuplicateKey(err) {
+			if database.IsUniqueViolation(err) {
 				return conflict("user is already a member")
 			}
 			return err
@@ -338,7 +339,8 @@ func (r *Repository) ChangeRole(ctx context.Context, actorID, teamID, userID uin
 func (r *Repository) RemoveMember(ctx context.Context, actorID, teamID, userID uint64) error {
 	// Removing the same user from two teams that share a runner at the same
 	// time can deadlock in clearSyncUser (runner row vs. the other team's
-	// member row). InnoDB rolls one back; retrying re-reads committed state.
+	// member row). PostgreSQL aborts one with SQLSTATE 40P01; retrying
+	// re-reads committed state.
 	return database.WithTxRetry(ctx, r.db, func(tx *gorm.DB) error {
 		t, actorRole, err := lockTeamAs(tx, actorID, teamID, team.RoleMember)
 		if err != nil {
@@ -393,7 +395,7 @@ func clearSyncUser(tx *gorm.DB, teamID, userID uint64) error {
 	if err := tx.Table("team_runners tr").
 		Joins("JOIN team_members tm ON tm.team_id = tr.team_id").
 		Where("tr.runner_id IN ? AND tr.team_id <> ? AND tm.user_id = ?", candidates, teamID, userID).
-		Clauses(clause.Locking{Strength: "SHARE"}).Distinct().Pluck("tr.runner_id", &kept).Error; err != nil {
+		Clauses(clause.Locking{Strength: "SHARE"}).Pluck("tr.runner_id", &kept).Error; err != nil { // no DISTINCT: not allowed with FOR SHARE; keep is a set
 		return err
 	}
 	keep := make(map[uint64]bool, len(kept))

@@ -29,7 +29,7 @@ func likeContains(v string) string { return "%" + likeEscaper.Replace(v) + "%" }
 const visibleJob = "EXISTS (SELECT 1 FROM jobs j WHERE j.project_id = projects.id AND j.runner_id IN ?)"
 
 // ListVisible returns one page of the projects with at least one job on one
-// of the runners, ordered by name then id, and the total. q matches a
+// of the runners, ordered by name (case-insensitively) then id, and the total. q matches a
 // substring of the name or path. An empty runnerIDs gives an empty page
 // without touching the database.
 func (r *Repository) ListVisible(ctx context.Context, runnerIDs []uint64, q string, p httpapi.Page) ([]project.Project, int64, error) {
@@ -39,8 +39,10 @@ func (r *Repository) ListVisible(ctx context.Context, runnerIDs []uint64, q stri
 	tx := r.db.WithContext(ctx).Model(&project.Project{}).Where(visibleJob, runnerIDs)
 	if q != "" {
 		pat := likeContains(q)
-		// '\\' is a single backslash in MySQL string syntax.
-		tx = tx.Where(`(projects.name LIKE ? ESCAPE '\\' OR projects.path_with_namespace LIKE ? ESCAPE '\\')`, pat, pat)
+		// ILIKE: the search is case-insensitive, and LIKE is case-sensitive.
+		// '\' is one backslash in a standard
+		// PostgreSQL string literal (standard_conforming_strings).
+		tx = tx.Where(`(projects.name ILIKE ? ESCAPE '\' OR projects.path_with_namespace ILIKE ? ESCAPE '\')`, pat, pat)
 	}
 	var total int64
 	if err := tx.Count(&total).Error; err != nil {
@@ -48,7 +50,7 @@ func (r *Repository) ListVisible(ctx context.Context, runnerIDs []uint64, q stri
 	}
 	out := []project.Project{}
 	if total > 0 {
-		err := tx.Order("projects.name ASC, projects.id ASC").
+		err := tx.Order("lower(projects.name) ASC, projects.name ASC, projects.id ASC").
 			Limit(p.PerPage).Offset(p.Offset()).Find(&out).Error
 		if err != nil {
 			return nil, 0, fmt.Errorf("list projects: %w", err)

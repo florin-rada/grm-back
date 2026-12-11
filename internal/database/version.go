@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-
-	"github.com/go-sql-driver/mysql"
 )
 
 // Schema versions this build of the code expects.
@@ -14,8 +12,6 @@ const (
 	ExpectedPublicVersion  uint = 4
 	ExpectedPrivateVersion uint = 2
 )
-
-const errNoSuchTable = 1146 // MySQL ER_NO_SUCH_TABLE
 
 // Version reads the applied schema version without modifying the database.
 // applied is false when no migration has run yet (missing or empty
@@ -49,7 +45,6 @@ func RequireVersion(db *sql.DB, want uint) error {
 	return nil
 }
 
-func isNoSuchTable(err error) bool {
-	var me *mysql.MySQLError
-	return errors.As(err, &me) && me.Number == errNoSuchTable
-}
+// isNoSuchTable reports whether err is PostgreSQL's undefined_table (42P01).
+// Version runs outside a transaction, so the failed statement aborts nothing.
+func isNoSuchTable(err error) bool { return SQLState(err) == codeUndefinedTable }

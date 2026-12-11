@@ -30,7 +30,7 @@ func TestMigrations_UpDownUp(t *testing.T) {
 
 func TestRequireVersion_Dirty(t *testing.T) {
 	db := testutil.NewDB(t)
-	_, err := db.PublicSQL.Exec("UPDATE schema_migrations SET dirty=1")
+	_, err := db.PublicSQL.Exec("UPDATE schema_migrations SET dirty = true")
 	require.NoError(t, err)
 	err = database.RequireVersion(db.PublicSQL, database.ExpectedPublicVersion)
 	require.ErrorContains(t, err, "dirty")
@@ -60,7 +60,8 @@ func TestOffers_SecondDefaultRejected(t *testing.T) {
 	db := testutil.NewDB(t)
 	_, err := db.PublicSQL.Exec("INSERT INTO offers (name, max_runners, currency, is_default_offer) VALUES ('second', 1, 'EUR', TRUE)")
 	require.Error(t, err)
-	require.ErrorContains(t, err, "Duplicate entry")
+	require.True(t, database.IsUniqueViolation(err))
+	require.Equal(t, "uq_offers_default", database.ConstraintName(err))
 }
 
 func TestCostModelsMigration_UniqueScope(t *testing.T) {
@@ -77,14 +78,14 @@ func TestCostModelsMigration_UniqueScope(t *testing.T) {
 
 	dup := costmodel.CostModel{Rate: first.Rate, Currency: first.Currency}
 	perTag(&dup)
-	require.ErrorContains(t, db.Create(&dup).Error, "Duplicate entry")
+	require.True(t, database.IsUniqueViolation(db.Create(&dup).Error))
 
 	// Only one global model is allowed in total, whatever its currency.
 	testutil.CostModel(t, db, func(m *costmodel.CostModel) { m.CreatedBy = owner.ID })
 	g := costmodel.CostModel{Type: costmodel.TypeGlobal, Rate: first.Rate, Currency: "EUR", CreatedBy: owner.ID}
-	require.ErrorContains(t, db.Create(&g).Error, "Duplicate entry")
+	require.True(t, database.IsUniqueViolation(db.Create(&g).Error))
 
-	// Tags that differ only in case are distinct scopes (scope_key is utf8mb4_bin).
+	// Tags that differ only in case are distinct scopes (scope_key is compared case-sensitively).
 	upper := costmodel.CostModel{Rate: first.Rate, Currency: first.Currency}
 	perTag(&upper)
 	tagUpper := "Docker"

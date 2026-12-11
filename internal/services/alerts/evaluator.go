@@ -270,7 +270,11 @@ func (e *Evaluator) notify(ctx context.Context, uid uint64, g *digestGroup) (out
 		rows[i] = alert.Delivery{AlertRuleID: p.ruleID, InsightID: p.in.ID, SentAt: sentAt}
 	}
 	if err := database.WithTxRetry(ctx, e.db, func(tx *gorm.DB) error {
-		return tx.Clauses(clause.Insert{Modifier: "IGNORE"}).Create(&rows).Error
+		// ON CONFLICT DO NOTHING skips duplicate (rule, insight) pairs and keeps
+		// the transaction usable. It does not swallow a foreign key violation
+		// (an insight deleted meanwhile): the error is returned and the next
+		// run re-sends.
+		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
 	}); err != nil {
 		return notifySkipped, 0, fmt.Errorf("alerts: record deliveries: %w", err)
 	}

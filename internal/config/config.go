@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net"
 	"net/mail"
 	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -139,22 +141,30 @@ type HTTP struct {
 
 type DB struct {
 	Host         string `env:"HOST,required,notEmpty"`
-	Port         int    `env:"PORT" envDefault:"3306"`
+	Port         int    `env:"PORT" envDefault:"5432"`
 	User         string `env:"USER,required,notEmpty"`
 	Password     string `env:"PASS,required,notEmpty" secret:"true"`
 	Name         string `env:"NAME,required,notEmpty"`
+	SSLMode      string `env:"SSLMODE" envDefault:"prefer"` // libpq sslmode: disable, allow, prefer, require, verify-ca, verify-full
 	MaxOpenConns int    `env:"MAX_OPEN_CONNS" envDefault:"20"`
 }
 
-// DSN returns the MySQL data source name for the database. multiStatements
-// adds the driver option that allows several statements in one call.
-func (d DB) DSN(multiStatements bool) string {
-	dsn := fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?charset=utf8mb4&parseTime=true&loc=UTC",
-		d.User, d.Password, d.Host, d.Port, d.Name)
-	if multiStatements {
-		dsn += "&multiStatements=true"
+// DSN returns the PostgreSQL connection URL for the database, with the
+// session time zone set to UTC. User and password are escaped by net/url, so
+// special characters are safe. The result contains the password: never log it.
+func (d DB) DSN() string {
+	sslMode := d.SSLMode
+	if sslMode == "" {
+		sslMode = "prefer"
 	}
-	return dsn
+	u := url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(d.User, d.Password),
+		Host:     net.JoinHostPort(d.Host, strconv.Itoa(d.Port)),
+		Path:     "/" + d.Name,
+		RawQuery: url.Values{"sslmode": {sslMode}, "timezone": {"UTC"}}.Encode(),
+	}
+	return u.String()
 }
 
 type Session struct {

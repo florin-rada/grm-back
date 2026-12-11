@@ -22,7 +22,7 @@ The schema is created by `AutoMigrate` calls in `init()` functions across nine p
 
 ## Decision Outcome
 
-Chosen option: **1, `github.com/golang-migrate/migrate/v4`** with the `mysql` database driver and the `iofs` source.
+Chosen option: **1, `github.com/golang-migrate/migrate/v4`** with the `pgx/v5` database driver (originally `mysql`; see ADR-0015) and the `iofs` source.
 
 - Files: `migrations/public/NNNNNN_name.up.sql` / `.down.sql`, and the same under `migrations/private`. They're embedded through `migrations/embed.go` (`//go:embed public/*.sql` → `var Public embed.FS`, likewise `Private`).
 - Runner: `internal/database/migrate.go` provides `Migrate(ctx context.Context, db *sql.DB, fsys fs.FS, path string, direction Direction, steps int) error` (`steps` is used only for `down`; 0 means all), and `cmd/migrate` exposes `up`, `down N` and `version` for each database (`-db public|private|all`).
@@ -30,7 +30,7 @@ Chosen option: **1, `github.com/golang-migrate/migrate/v4`** with the `mysql` da
 - Migration numbers are **reserved in `docs/plans/00-index.md`**. A phase may only use the numbers reserved for it.
 - Because no data has to be kept, `000001_init` creates the whole redesigned core schema from scratch. Legacy tables aren't migrated: dev databases are dropped and recreated.
 - The session table belongs to `gormstore` and is created by it in the private DB (`gormstore.New(db, …)` with auto-migrate). This is the only automatic schema change allowed, because the table is owned by the library.
-- MySQL 8.0 or later is required, because generated columns and `CHECK` constraints are used.
+- PostgreSQL 14 or later is required (identity columns, partial and expression indexes). *Superseded detail: the first version of this ADR required MySQL 8.0; ADR-0015 moved the schema to PostgreSQL by rewriting the migration files in place.*
 
 ### Consequences
 

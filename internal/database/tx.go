@@ -2,9 +2,7 @@ package database
 
 import (
 	"context"
-	"errors"
 
-	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 )
 
@@ -17,20 +15,19 @@ func WithTx(ctx context.Context, db *gorm.DB, fn func(tx *gorm.DB) error) error 
 // txRetries is how many times WithTxRetry runs fn at most.
 const txRetries = 3
 
-// MySQL errors after which the whole transaction can safely be re-run.
-const (
-	errLockDeadlock = 1213 // ER_LOCK_DEADLOCK
-	errLockWait     = 1205 // ER_LOCK_WAIT_TIMEOUT
-)
-
-// IsRetryable reports whether err is a deadlock or lock-wait timeout.
+// IsRetryable reports whether err is a PostgreSQL error after which the whole
+// transaction can safely be re-run: deadlock_detected (40P01),
+// serialization_failure (40001) or lock_not_available (55P03).
 func IsRetryable(err error) bool {
-	var me *mysql.MySQLError
-	return errors.As(err, &me) && (me.Number == errLockDeadlock || me.Number == errLockWait)
+	switch SQLState(err) {
+	case codeDeadlockDetected, codeSerializationFail, codeLockNotAvailable:
+		return true
+	}
+	return false
 }
 
 // WithTxRetry is WithTx that re-runs fn (in a new transaction) after a
-// deadlock or lock-wait timeout, up to txRetries times. fn must have no side
+// deadlock, serialization failure or lock timeout, up to txRetries times. fn must have no side
 // effects outside the transaction.
 func WithTxRetry(ctx context.Context, db *gorm.DB, fn func(tx *gorm.DB) error) error {
 	var err error
